@@ -31,7 +31,7 @@ describe('POST /api/auth/login', () => {
     const res = await request(makeApp()).post('/api/auth/login').send({ email: 'x@x.com', password: 'bad' })
 
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
-      'https://app.gen7fuel.com/login-auth/login',
+      'https://app.gen7fuel.com/login-auth/login?tokenFormat=compact',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -63,6 +63,40 @@ describe('POST /api/auth/login', () => {
 
     expect(res.status).toBe(200)
     expect(res.body).toHaveProperty('token')
+  })
+
+  it('embeds the Hub token from the response and logs neither it nor the password', async () => {
+    const hubToken = 'compact.hub.token'
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ token: hubToken })) }),
+    )
+    vi.spyOn(User, 'findOneAndUpdate').mockResolvedValue({
+      _id: 'uid1', email: 'test@gen7fuel.com', role: null, permissionOverrides: {},
+    })
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+
+    const res = await request(makeApp()).post('/api/auth/login').send({ email: 'test@gen7fuel.com', password: 'secret-pw' })
+
+    const payload = JSON.parse(Buffer.from(res.body.token.split('.')[1], 'base64url').toString())
+    expect(payload.externalToken).toBe(hubToken)
+    const logged = log.mock.calls.flat().join(' ')
+    expect(logged).not.toContain(hubToken)
+    expect(logged).not.toContain('secret-pw')
+  })
+
+  it('passes a refused Hub account through as 403 without issuing a token', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: false, status: 403, text: () => Promise.resolve(JSON.stringify({ message: 'Access Denied. Contact Admin.' })) }),
+    )
+    const createUser = vi.spyOn(User, 'findOneAndUpdate')
+
+    const res = await request(makeApp()).post('/api/auth/login').send({ email: 'blocked@gen7fuel.com', password: 'pw' })
+
+    expect(res.status).toBe(403)
+    expect(res.body).not.toHaveProperty('token')
+    expect(createUser).not.toHaveBeenCalled()
   })
 
   it('returns 200 with resolved permissions when user has a role', async () => {
