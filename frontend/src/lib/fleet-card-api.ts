@@ -86,6 +86,35 @@ export async function updateFleetCard(
   return body
 }
 
+export interface GvmSyncStatus {
+  jobId: string
+  state: string
+  summary: {
+    created: number
+    updated: number
+    gvmCards: number
+    review: number
+  } | null
+  error: string | null
+}
+
+// Starts the Hub job that syncs fleet cards from GVM. A run already in progress is followed instead.
+export async function startGvmSync(): Promise<string> {
+  const res = await hubFetch('/api/gvm-cards/sync', { method: 'POST' })
+  const body = (await res.json().catch(() => ({}))) as {
+    jobId?: string
+    message?: string
+  }
+  if ((res.ok || res.status === 409) && body.jobId) return body.jobId
+  throw new Error(body.message ?? 'Failed to start the GVM sync')
+}
+
+export async function getGvmSync(jobId: string): Promise<GvmSyncStatus> {
+  const res = await hubFetch(`/api/gvm-cards/sync/${encodeURIComponent(jobId)}`)
+  if (!res.ok) throw new Error('Failed to read the GVM sync')
+  return res.json()
+}
+
 export async function getHubLocations(): Promise<
   Array<{ stationName: string; site?: string }>
 > {
