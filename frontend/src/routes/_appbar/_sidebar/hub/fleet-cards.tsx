@@ -15,6 +15,8 @@ import {
 } from '@/lib/fleet-card-api'
 import { getArCustomers } from '@/lib/ar-customer-api'
 import { can } from '@/lib/permissions'
+import { existingCardChanges } from '@/lib/fleet-card-import'
+import { GvmSyncButton } from '@/components/custom/GvmSyncButton'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -229,10 +231,7 @@ function CardForm({
             <SelectContent>
               <SelectItem value="__none__">— None —</SelectItem>
               {locations.map((l) => (
-                <SelectItem
-                  key={l.stationName}
-                  value={l.site ?? l.stationName}
-                >
+                <SelectItem key={l.stationName} value={l.site ?? l.stationName}>
                   {l.site ?? l.stationName}
                 </SelectItem>
               ))}
@@ -368,7 +367,7 @@ async function runImport(
     const id = existing.get(row.fleetCardNumber)
     try {
       if (id) {
-        await updateFleetCard(id, row)
+        await updateFleetCard(id, existingCardChanges(row))
         updated++
       } else {
         await createFleetCard(row)
@@ -536,6 +535,9 @@ function RouteComponent() {
         </div>
         {can('hub.fleetCards', 'create') && (
           <div className="flex items-center gap-2">
+            {can('hub.fleetCards', 'update') && (
+              <GvmSyncButton onFinished={invalidate} />
+            )}
             <input
               ref={importInputRef}
               type="file"
