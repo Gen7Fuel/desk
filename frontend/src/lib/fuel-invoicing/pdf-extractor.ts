@@ -61,6 +61,8 @@ const TAX_RATE_X: [number, number] = [375, 405]
 const ROW_Y_TOL = 3
 const BLOCK_PAD = 3
 
+const ZERO_AMOUNT = /^[+-]?\$?0+(?:\.0+)?$/
+
 function buildTableEntries(items: Array<PdfItem>): Array<TableEntry> {
   const bodyItems = items.filter(
     (item) =>
@@ -74,7 +76,8 @@ function buildTableEntries(items: Array<PdfItem>): Array<TableEntry> {
     .filter((item) => inBand(item, PRODUCT_CODE_X))
     .sort((a, b) => b.y - a.y)
 
-  return productRows.map((row, i) => {
+  const entries: Array<TableEntry> = []
+  for (const [i, row] of productRows.entries()) {
     const blockTop = row.y + BLOCK_PAD
     const blockBottom =
       i + 1 < productRows.length
@@ -88,6 +91,23 @@ function buildTableEntries(items: Array<PdfItem>): Array<TableEntry> {
       block.find(
         (item) => inBand(item, band) && Math.abs(item.y - row.y) <= ROW_Y_TOL,
       )?.text ?? ''
+
+    const qtyNet = atRow(QTY_DELIVERED_X)
+    const qtyGross = atRow(QTY_ORDERED_X)
+    // Keep the original block boundaries. Any unrecognized amount within
+    // the PREM block may be billable, including a tax continuation.
+    if (
+      row.text.toUpperCase() === 'PREM' &&
+      !qtyNet &&
+      !qtyGross &&
+      block.every(
+        (item) =>
+          (!inBand(item, TOTAL_X) && !inBand(item, FREIGHT_TOTAL_X)) ||
+          ZERO_AMOUNT.test(item.text),
+      )
+    ) {
+      continue
+    }
 
     const priceAmt = atRow(PRICE_AMT_X)
 
@@ -141,11 +161,11 @@ function buildTableEntries(items: Array<PdfItem>): Array<TableEntry> {
     const freightTotal =
       block.find((item) => inBand(item, FREIGHT_TOTAL_X))?.text ?? ''
 
-    return {
+    entries.push({
       product: row.text,
       description,
-      qtyNet: atRow(QTY_DELIVERED_X),
-      qtyGross: atRow(QTY_ORDERED_X),
+      qtyNet,
+      qtyGross,
       productRate: priceAmt,
       federalTaxRate,
       federalTaxName,
@@ -157,8 +177,9 @@ function buildTableEntries(items: Array<PdfItem>): Array<TableEntry> {
       productTotal: atRow(TOTAL_X),
       federalTaxTotal,
       provincialTaxTotal,
-    }
-  })
+    })
+  }
+  return entries
 }
 
 export async function extractFieldsFromRects(
