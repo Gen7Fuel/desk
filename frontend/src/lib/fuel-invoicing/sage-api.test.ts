@@ -18,6 +18,26 @@ function submittedBody() {
   return JSON.parse(String(vi.mocked(apiFetch).mock.calls[0][1]?.body))
 }
 
+describe('AR invoice Ship To mapping', () => {
+  it.each(['Sioux Valley GasMart', 'Sioux Valley Gen7'])(
+    'uses the Sioux Valley customer when Ship To starts with %s',
+    async (name) => {
+      const fields = fuelInvoice({
+        shipTo: `${name} Corner of Hwy 1 and Provincial Trunk Hwy 21`,
+      })
+
+      await expect(
+        createInvoice(fields, 'attachment', 'token', { includeLitres: true }),
+      ).resolves.toBe('test-key')
+      expect(submittedBody()).toMatchObject({
+        attachment: { key: 'attachment' },
+        customer: { id: 'C00368' },
+        state: 'draft',
+      })
+    },
+  )
+})
+
 describe('AR invoice Litres', () => {
   it('keeps the legacy payload by default and when explicitly off', async () => {
     const fields = fuelInvoice()
