@@ -132,6 +132,23 @@ function buildTableEntries(
       continue
     }
 
+    const qtyNet = atRow(QTY_DELIVERED_X)
+    const qtyGross = atRow(QTY_ORDERED_X)
+    // Keep the original block boundaries. Any unrecognized amount within
+    // the PREM block may be billable, including a tax continuation.
+    if (
+      row.text.toUpperCase() === 'PREM' &&
+      !qtyNet &&
+      !qtyGross &&
+      block.every(
+        (item) =>
+          (!inBand(item, TOTAL_X) && !inBand(item, FREIGHT_TOTAL_X)) ||
+          ZERO_AMOUNT.test(item.text),
+      )
+    ) {
+      continue
+    }
+
     const priceAmt = atRow(PRICE_AMT_X)
 
     // Description can wrap onto a second line (e.g. "Premium Unleaded Gas" /

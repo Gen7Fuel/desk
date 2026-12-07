@@ -4,14 +4,24 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - '.github/workflows/main.yml'
+      - '.github/workflows/azure-vm-identity-probe.yml'
   workflow_dispatch:
+    inputs:
+      service:
+        description: Service to rebuild and deploy
+        type: choice
+        required: true
+        default: backend
+        options: [backend, frontend, all]
 
 jobs:
   check-changes:
     runs-on: ubuntu-latest
     outputs:
-      backend: ${{ steps.filter.outputs.backend }}
-      frontend: ${{ steps.filter.outputs.frontend }}
+      backend: ${{ steps.changes.outputs.backend }}
+      frontend: ${{ steps.changes.outputs.frontend }}
       backend-image: ${{ steps.images.outputs.backend-image }}
       frontend-image: ${{ steps.images.outputs.frontend-image }}
       owner: ${{ steps.images.outputs.owner }}
@@ -20,6 +30,7 @@ jobs:
 
       - uses: dorny/paths-filter@v4
         id: filter
+        if: github.event_name != 'workflow_dispatch'
         with:
           filters: |
             backend:
@@ -27,16 +38,32 @@ jobs:
             frontend:
               - 'frontend/**'
 
+      - id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SELECTED_SERVICE: ${{ inputs.service }}
+          BACKEND_CHANGED: ${{ steps.filter.outputs.backend }}
+          FRONTEND_CHANGED: ${{ steps.filter.outputs.frontend }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            BACKEND_CHANGED=false
+            FRONTEND_CHANGED=false
+            if [ "$SELECTED_SERVICE" = "backend" ] || [ "$SELECTED_SERVICE" = "all" ]; then BACKEND_CHANGED=true; fi
+            if [ "$SELECTED_SERVICE" = "frontend" ] || [ "$SELECTED_SERVICE" = "all" ]; then FRONTEND_CHANGED=true; fi
+          fi
+          echo "backend=$BACKEND_CHANGED" >> "$GITHUB_OUTPUT"
+          echo "frontend=$FRONTEND_CHANGED" >> "$GITHUB_OUTPUT"
+
       - id: images
         run: |
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           echo "owner=${OWNER}" >> $GITHUB_OUTPUT
-          if [ "${{ steps.filter.outputs.backend }}" = "true" ]; then
+          if [ "${{ steps.changes.outputs.backend }}" = "true" ]; then
             echo "backend-image=ghcr.io/${OWNER}/desk-api:${{ github.sha }}" >> $GITHUB_OUTPUT
           else
             echo "backend-image=ghcr.io/${OWNER}/desk-api:latest" >> $GITHUB_OUTPUT
           fi
-          if [ "${{ steps.filter.outputs.frontend }}" = "true" ]; then
+          if [ "${{ steps.changes.outputs.frontend }}" = "true" ]; then
             echo "frontend-image=ghcr.io/${OWNER}/desk-frontend:${{ github.sha }}" >> $GITHUB_OUTPUT
           else
             echo "frontend-image=ghcr.io/${OWNER}/desk-frontend:latest" >> $GITHUB_OUTPUT
@@ -104,14 +131,17 @@ jobs:
           cache-from: type=gha,scope=desk-frontend
           cache-to: type=gha,mode=max,scope=desk-frontend
 
-  # Runs as long as neither build failed — skipped builds are fine
+  # The repository target defaults to VPS. Skipped image builds are allowed.
   deploy:
     runs-on: ubuntu-latest
     needs: [build-backend, build-frontend, check-changes]
     if: |
-      always() &&
-      needs.build-backend.result != 'failure' &&
-      needs.build-frontend.result != 'failure'
+      !cancelled() &&
+      github.ref == 'refs/heads/main' &&
+      (vars.DESK_RUNTIME_TARGET == '' || vars.DESK_RUNTIME_TARGET == 'vps') &&
+      needs.check-changes.result == 'success' &&
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled')
     steps:
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v1
@@ -138,6 +168,11 @@ jobs:
             echo "TRADOGRAM_API_KEY=${{ secrets.TRADOGRAM_API_KEY }}" >> backend/.env
             echo "AZURE_STORAGE_CONNECTION_STRING=${{ secrets.AZURE_STORAGE_CONNECTION_STRING }}" >> backend/.env
             echo "AZURE_CONTAINER=${{ secrets.AZURE_CONTAINER }}" >> backend/.env
+            echo "CDN_BACKUP_SOURCE_ACCOUNT=${{ secrets.CDN_BACKUP_SOURCE_ACCOUNT }}" >> backend/.env
+            echo "CDN_BACKUP_SOURCE_CONTAINER=${{ secrets.CDN_BACKUP_SOURCE_CONTAINER }}" >> backend/.env
+            echo "CDN_BACKUP_SOURCE_TENANT_ID=${{ secrets.CDN_BACKUP_SOURCE_TENANT_ID }}" >> backend/.env
+            echo "CDN_BACKUP_SOURCE_CLIENT_ID=${{ secrets.CDN_BACKUP_SOURCE_CLIENT_ID }}" >> backend/.env
+            echo "CDN_BACKUP_SOURCE_CLIENT_SECRET=${{ secrets.CDN_BACKUP_SOURCE_CLIENT_SECRET }}" >> backend/.env
             echo "CDN_BASE=${{ secrets.CDN_BASE }}" >> backend/.env
             echo "CDN_ADMIN_TOKEN=${{ secrets.CDN_ADMIN_TOKEN }}" >> backend/.env
             echo "ACADEMY_BASE=${{ secrets.ACADEMY_BASE }}" >> backend/.env
@@ -172,6 +207,10 @@ jobs:
                 fi
                 exit 1
             fi
+
+            # The backup worker uses the same tested backend image and Azure credentials,
+            # but starts no API, database connection, or unrelated importer.
+            docker compose up -d --no-deps cdn-backup
 
             # ---- Deploy Frontend/Caddy (only if changed) ----
             if [ "$FRONTEND_CHANGED" = "true" ]; then

@@ -10,8 +10,9 @@ const JWT_SECRET = process.env.JWT_SECRET || 'desk-dev-secret'
 
 router.post('/auth/login', async (req, res) => {
   try {
-    // Forward credentials to the external auth provider
-    const response = await fetch('https://app.gen7fuel.com/login-auth/login', {
+    // Forward credentials to the external auth provider. A compact Hub token carries only the user id; a full one
+    // embeds the whole permission tree and can exceed the Hub's header limit, which browsers report as a CORS error.
+    const response = await fetch('https://app.gen7fuel.com/login-auth/login?tokenFormat=compact', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(req.body),
