@@ -235,6 +235,7 @@ const CUSTOMER_ID_MAP: Record<string, string> = {
   'Osoyoos Gen7 LP': 'C00308',
   'Charlies Gen7 LP': 'C00320',
   'Sioux Valley GasMart': 'C00368',
+  'Sioux Valley Gen7': 'C00368',
   'Wavers of Brokenhead': 'C00329',
   'BON Community Store': 'C00330',
 }
