@@ -24,7 +24,7 @@ function extract(items: Array<ReturnType<typeof item>>) {
   return extractFieldsFromRects(new File(['invoice'], 'invoice.pdf'))
 }
 
-describe('PREM labels in PDF product rows', () => {
+describe('PDF product rows', () => {
   it('skips a blank PREM label between products and preserves taxes and totals', async () => {
     const fields = await extract([
       item('87', 25, 450),
@@ -67,6 +67,87 @@ describe('PREM labels in PDF product rows', () => {
     ])
 
     expect(fields.tableEntries).toEqual([])
+  })
+
+  it('skips freight-only product labels and preserves invoice freight and taxes', async () => {
+    const fields = await extract([
+      item('ULSDD', 26, 483),
+      item('Dyed Diesel', 181, 484),
+      item('1000.25', 364, 482),
+      item('900.00', 562, 482),
+      item('DYED', 21, 461),
+      item('10.25', 479, 460),
+      item('ULSD', 26, 442),
+      item('500.50', 364, 441),
+      item('450.00', 559, 441),
+      item('Federal Diesel Tax', 131, 419),
+      item('25.00', 555, 418),
+      item('Diesel #1', 21, 407),
+      item('20.50', 479, 406),
+      item('E15', 26, 388),
+      item('250.25', 360, 387),
+      item('300.00', 559, 387),
+      item('1,000.25', 473, 352),
+      item('Freight Total :', 456, 98),
+      item('1,031.00', 547, 97),
+      item('Surcharges :', 457, 84),
+      item('50.00', 554, 84),
+    ])
+
+    expect(fields.tableEntries).toMatchObject([
+      { product: 'ULSDD', qtyNet: '1000.25', productTotal: '900.00' },
+      { product: 'ULSD', qtyNet: '500.50', federalTaxTotal: '25.00' },
+      { product: 'E15', qtyNet: '250.25', totalFreight: '1,000.25' },
+    ])
+    expect(fields).toMatchObject({
+      freightTotal: '1,031.00',
+      surcharges: '50.00',
+    })
+    expect(() => validateDeliveredLitres(fields)).not.toThrow()
+  })
+
+  it('keeps a freight-only label when the freight footer is missing its amount', async () => {
+    const fields = await extract([
+      item('DYED', 21, 461),
+      item('10.25', 479, 460),
+      item('Freight Total :', 456, 97),
+      item('Surcharges :', 457, 84),
+      item('10.25', 554, 84),
+    ])
+
+    expect(fields.tableEntries).toMatchObject([
+      { product: 'DYED', totalFreight: '10.25' },
+    ])
+  })
+
+  it.each(['0.00', '10.24'])(
+    'keeps a freight-only label when its charges do not reconcile to %s',
+    async (footer) => {
+      const fields = await extract([
+        item('DYED', 21, 461),
+        item('10.25', 479, 460),
+        item('Freight Total :', 456, 97),
+        item(footer, 547, 97),
+      ])
+
+      expect(fields.tableEntries).toMatchObject([
+        { product: 'DYED', totalFreight: '10.25' },
+      ])
+    },
+  )
+
+  it.each([
+    ['unreadable freight', item('?', 479, 460)],
+    ['a freight continuation', item('10.25', 479, 440)],
+  ])('keeps a product label with %s', async (_, freight) => {
+    const fields = await extract([
+      item('DYED', 21, 461),
+      freight,
+      item('Freight Total :', 456, 97),
+      item('10.25', 547, 97),
+    ])
+
+    expect(fields.tableEntries).toMatchObject([{ product: 'DYED' }])
   })
 
   it.each([
@@ -113,7 +194,10 @@ describe('PREM labels in PDF product rows', () => {
   })
 
   it('continues to validate quantities for other product codes', async () => {
-    const fields = await extract([item('PREM91', 25, 420)])
+    const fields = await extract([
+      item('PREM91', 25, 420),
+      item('?', 350, 420),
+    ])
 
     expect(() => validateDeliveredLitres(fields)).toThrow(
       /Invalid Qty Delivered for PREM91/,

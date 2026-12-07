@@ -62,8 +62,18 @@ const ROW_Y_TOL = 3
 const BLOCK_PAD = 3
 
 const ZERO_AMOUNT = /^[+-]?\$?0+(?:\.0+)?$/
+const CURRENCY_AMOUNT = /^[+-]?\$?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2}0*)?$/
 
-function buildTableEntries(items: Array<PdfItem>): Array<TableEntry> {
+function currencyCents(text: string | null): number | null {
+  if (!text || !CURRENCY_AMOUNT.test(text)) return null
+  const cents = Math.round(Number(text.replace(/[$,]/g, '')) * 100)
+  return Number.isSafeInteger(cents) ? cents : null
+}
+
+function buildTableEntries(
+  items: Array<PdfItem>,
+  invoiceFreightTotal: string | null,
+): Array<TableEntry> {
   const bodyItems = items.filter(
     (item) =>
       item.y >= TABLE_Y_MIN && item.y <= TABLE_Y_MAX && item.text.length > 0,
@@ -76,6 +86,16 @@ function buildTableEntries(items: Array<PdfItem>): Array<TableEntry> {
     .filter((item) => inBand(item, PRODUCT_CODE_X))
     .sort((a, b) => b.y - a.y)
 
+  const freightAmounts = bodyItems
+    .filter((item) => inBand(item, FREIGHT_TOTAL_X))
+    .map((item) => currencyCents(item.text))
+  const invoiceFreightCents = currencyCents(invoiceFreightTotal)
+  const hasReconciledFreight =
+    invoiceFreightCents !== null &&
+    freightAmounts.every((amount) => amount !== null) &&
+    freightAmounts.reduce((total, amount) => total + amount, 0) ===
+      invoiceFreightCents
+
   const entries: Array<TableEntry> = []
   for (const [i, row] of productRows.entries()) {
     const blockTop = row.y + BLOCK_PAD
@@ -87,24 +107,27 @@ function buildTableEntries(items: Array<PdfItem>): Array<TableEntry> {
       (item) => item.y <= blockTop && item.y > blockBottom,
     )
 
+    const isAtRow = (item: PdfItem) => Math.abs(item.y - row.y) <= ROW_Y_TOL
     const atRow = (band: [number, number]) =>
-      block.find(
-        (item) => inBand(item, band) && Math.abs(item.y - row.y) <= ROW_Y_TOL,
-      )?.text ?? ''
+      block.find((item) => inBand(item, band) && isAtRow(item))?.text ?? ''
 
     const qtyNet = atRow(QTY_DELIVERED_X)
     const qtyGross = atRow(QTY_ORDERED_X)
-    // Keep the original block boundaries. Any unrecognized amount within
-    // the PREM block may be billable, including a tax continuation.
+    // Keep the block boundaries so taxes stay with their original products.
+    // Sage bills freight separately from the invoice-level freight total.
     if (
-      row.text.toUpperCase() === 'PREM' &&
       !qtyNet &&
       !qtyGross &&
-      block.every(
-        (item) =>
-          (!inBand(item, TOTAL_X) && !inBand(item, FREIGHT_TOTAL_X)) ||
-          ZERO_AMOUNT.test(item.text),
-      )
+      block.every((item) => {
+        if (inBand(item, TOTAL_X)) return ZERO_AMOUNT.test(item.text)
+        if (inBand(item, FREIGHT_TOTAL_X)) {
+          return (
+            ZERO_AMOUNT.test(item.text) ||
+            (hasReconciledFreight && isAtRow(item))
+          )
+        }
+        return true
+      })
     ) {
       continue
     }
@@ -206,9 +229,14 @@ export async function extractFieldsFromRects(
   const totalsArea = items.filter(
     (item) => item.y >= 70 && item.y <= 120 && item.text.length > 0,
   )
-  const findValueAtY = (labelY: number) =>
+  const findValueAtY = (labelY: number, maxDistance = Infinity) =>
     totalsArea
-      .filter((item) => item.x >= 520 && item.x <= 585)
+      .filter(
+        (item) =>
+          item.x >= 520 &&
+          item.x <= 585 &&
+          Math.abs(item.y - labelY) <= maxDistance,
+      )
       .sort((a, b) => Math.abs(a.y - labelY) - Math.abs(b.y - labelY))[0]
       ?.text ?? null
 
@@ -232,7 +260,10 @@ export async function extractFieldsFromRects(
     ? findValueAtY(surchargesLabelItem.y)
     : null
 
-  const tableEntries = buildTableEntries(items)
+  const alignedFreightTotal = freightLabelItem
+    ? findValueAtY(freightLabelItem.y, ROW_Y_TOL)
+    : null
+  const tableEntries = buildTableEntries(items, alignedFreightTotal)
 
   return {
     shippingLocation: extract(RECTS.shippingLocation),

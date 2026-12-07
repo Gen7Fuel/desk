@@ -34,7 +34,7 @@
     "express-rate-limit": "^8.5.2",
     "fast-xml-parser": "^5.7.2",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^9.7.2",
+    "mongoose": "^9.12.2",
     "mssql": "^12.5.0",
     "multer": "^2.5.0",
     "tar-stream": "^3.2.0",
