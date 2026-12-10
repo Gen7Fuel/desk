@@ -21,7 +21,7 @@ let bw, sage, bwState, sageState, client, api, integration, repository, mapping,
 const auth = update => authHeader({ email: 'reviewer@example.test', permissions: { hub: { intacct: { read: true, update } } } })
 const call = (method, path, body, update = true) => request(app)[method]('/api/bookworks' + path).set('Authorization', auth(update)).send(body)
 const preview = (cogsType = 'fuel') => call('post', '/invoices/501/draft-preview', { cogsType })
-const create = hash => call('post', '/invoices/501/intacct-draft', { cogsType: 'fuel', previewHash: hash, state: 'posted', entityId: 'OTHER', totalAmount: 1 })
+const create = hash => call('post', '/invoices/501/intacct-draft', { cogsType: 'fuel', previewHash: hash, state: 'posted', entityId: 'A210', totalAmount: 1 })
 
 beforeEach(async () => {
   bwState = { invoices: [invoice()], requests: [] }; sageState = { requests: [], bills: [] }
@@ -48,19 +48,27 @@ afterEach(async () => {
   await Promise.all([bw, sage].map(server => new Promise(resolve => server.close(resolve))))
 })
 
-it('creates only a draft in A210 with correct CAD debits and automatic AP credit', async () => {
+it('creates only a draft in T010 with correct CAD debits and automatic AP credit', async () => {
+  const context = await call('get', '/invoices/501/intacct-context')
+  expect(context.body).toMatchObject({ entityId: 'T010', company: 'Test company' })
+  expect(repository.getMapping).toHaveBeenCalledWith({ sourceKey: 'synthetic-bookworks', entityId: 'T010', vendorCode: 'EXAMPLE' })
+  expect(repository.getEntry).toHaveBeenCalledWith({ sourceKey: 'synthetic-bookworks', entityId: 'T010', invoiceId: 501 })
   const p = await preview()
   expect(p.status).toBe(200)
-  expect(p.body).toMatchObject({ costCents: 7292380, hstCents: 948009, totalCents: 8240389, cogsAccount: '50200', currency: 'CAD', postingDate: '2026-10-20', dueDate: '2026-10-28' })
+  expect(p.body).toMatchObject({ entityId: 'T010', company: 'Test company', costCents: 7292380, hstCents: 948009, totalCents: 8240389, cogsAccount: '50200', currency: 'CAD', postingDate: '2026-10-20', dueDate: '2026-10-28' })
   const result = await create(p.body.hash)
   expect(result.status).toBe(200)
-  expect(result.body).toMatchObject({ billKey: '9001', entityId: 'A210', state: 'draft' })
+  expect(result.body).toMatchObject({ billKey: '9001', entityId: 'T010', state: 'draft' })
+  expect(repository.claimEntry).toHaveBeenCalledWith({ sourceKey: 'synthetic-bookworks', entityId: 'T010', invoiceId: 501 }, expect.any(Object))
+  const queries = sageState.requests.filter(r => r.path === '/services/core/query')
+  expect(queries.map(r => r.body.object)).toEqual(['accounts-payable/vendor', 'accounts-payable/vendor', 'accounts-payable/bill'])
+  expect(queries.every(r => r.entity === 'T010')).toBe(true)
   const sent = sageState.requests.find(r => r.path === '/objects/accounts-payable/bill')
-  expect(sent.entity).toBe('A210')
+  expect(sent.entity).toBe('T010')
   expect(sent.body.state).toBe('draft')
   expect(sent.body.lines.map(line => [line.glAccount.id, line.txnAmount])).toEqual([['50200', '72923.80'], ['22000', '9480.09']])
   expect(sent.body.currency).toEqual({ baseCurrency: 'CAD', txnCurrency: 'CAD' })
-  expect(sent.body.lines.every(line => line.dimensions.location.id === 'A210' && line.taxEntries[0].txnTaxAmount === '0')).toBe(true)
+  expect(sent.body.lines.every(line => line.dimensions.location.id === 'T010' && line.taxEntries[0].txnTaxAmount === '0')).toBe(true)
   expect(entry.status).toBe('created')
 })
 
@@ -81,11 +89,11 @@ it('enforces update permission for mapping, preview, and draft creation', async 
   expect(sageState.requests).toHaveLength(0)
 })
 
-it('saves only a verified vendor mapping scoped to source and A210', async () => {
+it('saves only a verified vendor mapping scoped to source and T010', async () => {
   expect((await call('put', '/invoices/501/vendor-mapping', { vendorId: 'INVALID' })).status).toBe(400)
   expect(repository.saveMapping).not.toHaveBeenCalled()
   expect((await call('put', '/invoices/501/vendor-mapping', { vendorId: 'V001' })).status).toBe(200)
-  expect(repository.saveMapping).toHaveBeenCalledWith({ sourceKey: 'synthetic-bookworks', entityId: 'A210', vendorCode: 'EXAMPLE' }, expect.objectContaining({ vendorId: 'V001', updatedBy: 'reviewer@example.test' }))
+  expect(repository.saveMapping).toHaveBeenCalledWith({ sourceKey: 'synthetic-bookworks', entityId: 'T010', vendorCode: 'EXAMPLE' }, expect.objectContaining({ vendorId: 'V001', updatedBy: 'reviewer@example.test' }))
 })
 
 it('rejects unposted invoices, missing mappings, and inactive Intacct vendors', async () => {

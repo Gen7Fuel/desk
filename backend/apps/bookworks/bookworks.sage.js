@@ -1,5 +1,7 @@
 const BASE = 'https://api.intacct.com/ia/api/v1/'
-const ENTITY = 'A210'
+// Temporary target for Bookworks draft acceptance testing.
+const ENTITY = 'T010'
+const COMPANY = 'Test company'
 const error = (message, status = 502) => Object.assign(new Error(message), { status })
 
 function createSageClient({ baseUrl = BASE, clientId, clientSecret, username = 'skimWS@GPMC Management Services', timeoutMs = 20000, allowHttp = false } = {}) {
@@ -46,7 +48,7 @@ function createSageClient({ baseUrl = BASE, clientId, clientSecret, username = '
   async function getVendor(id) {
     const { rows, meta } = await query('accounts-payable/vendor', ['key', 'id', 'name', 'status'], [{ $eq: { id } }], 2)
     if (rows.length !== 1 || meta.next || Number(meta.totalCount) > 1 || rows[0].id !== id || rows[0].status !== 'active' || !rows[0].key) {
-      throw error('Select an active, uniquely identified Intacct vendor in A210.', 400)
+      throw error(`Select an active, uniquely identified Intacct vendor in ${ENTITY}.`, 400)
     }
     return { id: rows[0].id, key: String(rows[0].key), name: String(rows[0].name || ''), entityId: ENTITY }
   }
@@ -75,4 +77,4 @@ function configuredSage() {
     username: process.env.SAGE_USERNAME || 'skimWS@GPMC Management Services' })
 }
 
-module.exports = { createSageClient, configuredSage, ENTITY }
+module.exports = { createSageClient, configuredSage, ENTITY, COMPANY }
