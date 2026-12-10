@@ -1,7 +1,6 @@
 const BASE = 'https://api.intacct.com/ia/api/v1/'
-// Temporary target for Bookworks draft acceptance testing.
-const ENTITY = 'T010'
-const COMPANY = 'Test company'
+const ENTITY = 'A210'
+const COMPANY = 'Gen7 LP'
 const error = (message, status = 502) => Object.assign(new Error(message), { status })
 
 function createSageClient({ baseUrl = BASE, clientId, clientSecret, username = 'skimWS@GPMC Management Services', timeoutMs = 20000, allowHttp = false } = {}) {

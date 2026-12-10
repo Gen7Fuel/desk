@@ -48,11 +48,11 @@ owner-mock discovery was unavailable.
 
 ## Draft AP bills
 
-Only posted Bookworks invoices are eligible. Bookworks draft creation temporarily targets the Intacct test entity T010. Select and save an active T010 vendor mapping, scoped to the Bookworks server and entity. The backend needs the existing SAGE_CLIENT_ID, SAGE_CLIENT_SECRET and optional SAGE_USERNAME settings with access to T010.
+Only posted Bookworks invoices are eligible. Bookworks creates AP drafts in Intacct entity A210 (Gen7 LP). Select and save an active A210 vendor mapping, scoped to the Bookworks server and entity. Mappings saved for T010 are separate. The backend needs the existing SAGE_CLIENT_ID, SAGE_CLIENT_SECRET and optional SAGE_USERNAME settings with access to A210.
 
 Fuel (50200) is the default; Freight uses 51050. Optional PDFs are inspected locally for invoice-number matching and the word litre: matching readable text suggests Fuel when present, Freight otherwise. Scanned PDFs retain Fuel with a manual-review notice. This is text extraction, not OCR, and the PDF is not attached to Intacct. Users can override the suggested account.
 
-Drafts use CAD, location T010, invoice/posting dates from Bookworks invoiceDate, and its dueDate. Bookworks GL 22000 supplies HST, debited to Intacct GL 22000. The remaining total, including provincial tax, is debited to the selected COGS account. Intacct credits the vendor default AP control account automatically. Distribution totals must reconcile exactly in cents. Confirm T010 has the required accounts and Canadian tax solution 3 / zero-tax detail 69 before submitting a test draft.
+Drafts use CAD, location A210, invoice/posting dates from Bookworks invoiceDate, and its dueDate. Bookworks GL 22000 supplies HST, debited to Intacct GL 22000. The remaining total, including provincial tax, is debited to the selected COGS account. Intacct credits the vendor default AP control account automatically. Distribution totals must reconcile exactly in cents. The Canadian tax solution 3 / zero-tax detail 69 prevents automatic additional tax.
 
 Preview and creation reload the source invoice and validate the active vendor. A preview hash blocks stale submissions. A unique MongoDB index reserves each source/entity/invoice before sending. Existing vendor/invoice-number bills are checked in Intacct. Explicit validation failures permit retry; timeouts or ambiguous results block further writes until manually reconciled. A crash during creation also requires manual review. No automatic creation retry is performed.
 
