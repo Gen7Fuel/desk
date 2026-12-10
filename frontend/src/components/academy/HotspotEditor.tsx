@@ -129,7 +129,7 @@ export function HotspotEditor({ content, onChange }: Props) {
               <button
                 key={pin.id}
                 type="button"
-                className="absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white bg-primary text-white shadow-md transition-transform hover:scale-110"
+                className="absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white bg-primary text-primary-foreground shadow-md transition-transform hover:scale-110"
                 style={{ left: `${pin.x}%`, top: `${pin.y}%` }}
                 onClick={(e) => {
                   e.stopPropagation()

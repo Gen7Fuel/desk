@@ -66,28 +66,28 @@ code {
 }
 
 .dark {
-  /* Deep slate base — #0F1117 */
-  --background: oklch(0.11 0.01 266);
-  --foreground: oklch(0.95 0.005 270);
-  /* Slightly lighter surface — #181C27 */
-  --card: oklch(0.145 0.015 265);
-  --card-foreground: oklch(0.95 0.005 270);
-  --popover: oklch(0.155 0.015 265);
-  --popover-foreground: oklch(0.95 0.005 270);
-  /* Vivid indigo-violet primary — #6C63FF */
-  --primary: oklch(0.58 0.22 270);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.195 0.018 266);
-  --secondary-foreground: oklch(0.92 0.005 270);
-  --muted: oklch(0.195 0.018 266);
-  --muted-foreground: oklch(0.58 0.012 270);
-  --accent: oklch(0.22 0.02 268);
-  --accent-foreground: oklch(0.92 0.005 270);
+  color-scheme: dark;
+  /* Navy base with indigo accent, matching the BookWorks page */
+  --background: #0b1220;
+  --foreground: #f1f5f9;
+  --card: #111b2c;
+  --card-foreground: #f1f5f9;
+  --popover: #111b2c;
+  --popover-foreground: #f1f5f9;
+  --primary: #818cf8;
+  --primary-foreground: #020617;
+  --secondary: #1e293b;
+  --secondary-foreground: #e2e8f0;
+  --muted: #1e293b;
+  --muted-foreground: #94a3b8;
+  --accent: #232f47;
+  --accent-foreground: #f1f5f9;
   --destructive: oklch(0.42 0.18 25);
   --destructive-foreground: oklch(0.72 0.22 25);
-  --border: oklch(0.22 0.018 266);
-  --input: oklch(0.22 0.018 266);
-  --ring: oklch(0.58 0.22 270);
+  --border: #1e293b;
+  /* Lighter than --border so outline buttons and fields read as clickable */
+  --input: #475569;
+  --ring: #a5b4fc;
   /* Warm amber — #F5A623 */
   --chart-1: oklch(0.77 0.17 65);
   /* Cyan */
@@ -98,14 +98,14 @@ code {
   --chart-4: oklch(0.61 0.25 292);
   /* Red */
   --chart-5: oklch(0.62 0.24 27);
-  --sidebar: oklch(0.13 0.012 266);
-  --sidebar-foreground: oklch(0.92 0.005 270);
-  --sidebar-primary: oklch(0.58 0.22 270);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.195 0.018 266);
-  --sidebar-accent-foreground: oklch(0.92 0.005 270);
-  --sidebar-border: oklch(0.22 0.018 266);
-  --sidebar-ring: oklch(0.58 0.22 270);
+  --sidebar: #0f172a;
+  --sidebar-foreground: #e2e8f0;
+  --sidebar-primary: #818cf8;
+  --sidebar-primary-foreground: #020617;
+  --sidebar-accent: #1e293b;
+  --sidebar-accent-foreground: #f1f5f9;
+  --sidebar-border: #1e293b;
+  --sidebar-ring: #a5b4fc;
 }
 
 @theme inline {
@@ -161,11 +161,11 @@ code {
   0%,
   100% {
     opacity: 1;
-    box-shadow: 0 0 0 0 oklch(0.58 0.22 270 / 0.5);
+    box-shadow: 0 0 0 0 rgb(129 140 248 / 0.5);
   }
   50% {
     opacity: 0.85;
-    box-shadow: 0 0 0 4px oklch(0.58 0.22 270 / 0);
+    box-shadow: 0 0 0 4px rgb(129 140 248 / 0);
   }
 }
 

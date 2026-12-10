@@ -42,7 +42,7 @@ export const Route = createFileRoute('/_appbar/_fuel/fuel-invoicing')({
         alignItems: 'center',
       }}
     >
-      <p style={{ color: '#aaa', fontWeight: 500, fontSize: 16 }}>
+      <p style={{ color: 'var(--muted-foreground)', fontWeight: 500, fontSize: 16 }}>
         Connecting to Sage Intacct…
       </p>
     </div>
@@ -61,7 +61,7 @@ export const Route = createFileRoute('/_appbar/_fuel/fuel-invoicing')({
       <p style={{ color: 'red', fontWeight: 600, fontSize: 16 }}>
         Failed to connect to Sage Intacct
       </p>
-      <p style={{ color: '#aaa', fontSize: 14 }}>{error.message}</p>
+      <p style={{ color: 'var(--muted-foreground)', fontSize: 14 }}>{error.message}</p>
     </div>
   ),
 })
@@ -253,8 +253,8 @@ function RouteComponent() {
             <h3
               style={{
                 marginBottom: 12,
-                color: '#ccc',
-                borderBottom: '1px solid #333',
+                color: 'var(--foreground)',
+                borderBottom: '1px solid var(--border)',
                 paddingBottom: 6,
               }}
             >
@@ -279,7 +279,7 @@ function RouteComponent() {
                     <span
                       style={{
                         fontSize: 11,
-                        color: '#888',
+                        color: 'var(--muted-foreground)',
                         textTransform: 'uppercase',
                         letterSpacing: '0.05em',
                       }}
@@ -289,7 +289,7 @@ function RouteComponent() {
                     <span
                       style={{
                         fontSize: 14,
-                        color: '#e8e8e8',
+                        color: 'var(--foreground)',
                         whiteSpace: 'pre-wrap',
                       }}
                     >
@@ -307,8 +307,8 @@ function RouteComponent() {
               <h3
                 style={{
                   marginBottom: 12,
-                  color: '#ccc',
-                  borderBottom: '1px solid #333',
+                  color: 'var(--foreground)',
+                  borderBottom: '1px solid var(--border)',
                   paddingBottom: 6,
                 }}
               >
@@ -330,8 +330,8 @@ function RouteComponent() {
                           style={{
                             padding: '8px 12px',
                             textAlign: 'left',
-                            color: '#888',
-                            borderBottom: '1px solid #333',
+                            color: 'var(--muted-foreground)',
+                            borderBottom: '1px solid var(--border)',
                             whiteSpace: 'nowrap',
                           }}
                         >
@@ -345,7 +345,7 @@ function RouteComponent() {
                       <tr
                         key={i}
                         style={{
-                          background: i % 2 === 0 ? '#1e1e1e' : '#252525',
+                          background: i % 2 === 0 ? 'var(--card)' : 'var(--muted)',
                         }}
                       >
                         {TABLE_COLS.map(({ key }) => (
@@ -353,8 +353,8 @@ function RouteComponent() {
                             key={key}
                             style={{
                               padding: '7px 12px',
-                              color: '#ddd',
-                              borderBottom: '1px solid #2a2a2a',
+                              color: 'var(--foreground)',
+                              borderBottom: '1px solid var(--border)',
                               whiteSpace: 'nowrap',
                             }}
                           >
@@ -374,8 +374,8 @@ function RouteComponent() {
             <h3
               style={{
                 marginBottom: 12,
-                color: '#ccc',
-                borderBottom: '1px solid #333',
+                color: 'var(--foreground)',
+                borderBottom: '1px solid var(--border)',
                 paddingBottom: 6,
               }}
             >
@@ -399,7 +399,7 @@ function RouteComponent() {
                     <span
                       style={{
                         fontSize: 11,
-                        color: '#888',
+                        color: 'var(--muted-foreground)',
                         textTransform: 'uppercase',
                         letterSpacing: '0.05em',
                       }}
@@ -409,7 +409,7 @@ function RouteComponent() {
                     <span
                       style={{
                         fontSize: 15,
-                        color: '#e8e8e8',
+                        color: 'var(--foreground)',
                         fontWeight: 600,
                       }}
                     >

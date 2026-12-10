@@ -602,17 +602,17 @@ function RouteComponent() {
                 rightPane.entry.comments.map((c, i) => (
                   <div
                     key={i}
-                    className="rounded-lg border border-slate-100 bg-slate-50 p-3 text-sm"
+                    className="rounded-lg border bg-muted p-3 text-sm"
                   >
-                    <div className="mb-1 flex justify-between text-[11px] text-slate-500">
-                      <span className="font-bold text-slate-700">
+                    <div className="mb-1 flex justify-between text-[11px] text-muted-foreground">
+                      <span className="font-bold text-foreground">
                         {c.user || 'User'}
                       </span>
                       <span>
                         {format(new Date(c.createdAt), 'MMM d, h:mm a')}
                       </span>
                     </div>
-                    <p className="leading-relaxed text-slate-800">{c.text}</p>
+                    <p className="leading-relaxed text-foreground">{c.text}</p>
                   </div>
                 ))
               ) : (
