@@ -3,7 +3,7 @@ const express = require('express')
 const request = require('supertest')
 const { authHeader } = require('../../tests/helpers/auth')
 const { createClient, loadInvoice } = require('./bookworks.service')
-const { createSageClient } = require('./bookworks.sage')
+const { createSageClient, resolveIntacctEntity } = require('./bookworks.sage')
 const { createIntegration, buildPreview, buildBill } = require('./bookworks.drafts')
 const { createRouter } = require('./bookworks.routes')
 const bwMock = require('../../../postman/mocks/bookworks/default')
@@ -17,59 +17,83 @@ const invoice = () => ({
     { glAccountCode: '29999', debitOrCredit: 'D', amount: 72923.80 },
   ],
 })
-let bw, sage, bwState, sageState, client, api, integration, repository, mapping, entry, app
+const sourceKey = 'synthetic-bookworks'
+const mappingKey = filter => [filter.sourceKey, filter.entityId, filter.vendorCode].join(':')
+const entryKey = filter => [filter.sourceKey, filter.entityId, filter.invoiceId].join(':')
+const fixtureMappingKey = entityId => mappingKey({ sourceKey, entityId, vendorCode: 'EXAMPLE' })
+let bw, sage, bwState, sageState, client, repository, mappings, entries, app
 const auth = update => authHeader({ email: 'reviewer@example.test', permissions: { hub: { intacct: { read: true, update } } } })
-const call = (method, path, body, update = true) => request(app)[method]('/api/bookworks' + path).set('Authorization', auth(update)).send(body)
-const preview = (cogsType = 'fuel') => call('post', '/invoices/501/draft-preview', { cogsType })
-const create = hash => call('post', '/invoices/501/intacct-draft', { cogsType: 'fuel', previewHash: hash, state: 'posted', entityId: 'T010', totalAmount: 1 })
+const call = (method, path, body, update = true, entityId) => {
+  const req = request(app)[method]('/api/bookworks' + path).set('Authorization', auth(update))
+  if (entityId !== undefined) req.query({ entityId })
+  return req.send(body)
+}
+const preview = (cogsType = 'fuel', entityId) => call('post', '/invoices/501/draft-preview', { cogsType }, true, entityId)
+const create = (hash, entityId) => call('post', '/invoices/501/intacct-draft', { cogsType: 'fuel', previewHash: hash, state: 'posted', entityId: 'A210', totalAmount: 1 }, true, entityId)
+const testEntry = () => entries.get(entryKey({ sourceKey, entityId: 'T010', invoiceId: 501 }))
 
 beforeEach(async () => {
   bwState = { invoices: [invoice()], requests: [] }; sageState = { requests: [], bills: [] }
   bw = http.createServer(bwMock.createHandler(bwState)); sage = http.createServer(sageMock.createHandler(sageState))
   await Promise.all([bw, sage].map(server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve))))
   client = createClient({ baseUrl: `http://127.0.0.1:${bw.address().port}`, publicKey: bwMock.PUBLIC_KEY, privateKey: bwMock.PRIVATE_KEY, allowHttp: true })
-  api = createSageClient({ baseUrl: `http://127.0.0.1:${sage.address().port}/`, clientId: 'synthetic-client', clientSecret: 'synthetic-secret', allowHttp: true, timeoutMs: 80 })
-  mapping = { vendorId: 'V001', vendorName: 'Example Company Ltd' }; entry = null
+  const sageOptions = { baseUrl: `http://127.0.0.1:${sage.address().port}/`, clientId: 'synthetic-client', clientSecret: 'synthetic-secret', allowHttp: true, timeoutMs: 80 }
+  const sharedVendor = { vendorId: 'V001', vendorName: 'Example Company Ltd' }
+  mappings = new Map(['T010', 'A210'].map(entityId => [fixtureMappingKey(entityId), sharedVendor]))
+  entries = new Map()
   repository = {
-    getMapping: vi.fn(async () => mapping),
-    saveMapping: vi.fn(async (_filter, data) => { mapping = data }),
-    getEntry: vi.fn(async () => entry),
-    claimEntry: vi.fn(async (_filter, data) => {
+    getMapping: vi.fn(async filter => mappings.get(mappingKey(filter))),
+    saveMapping: vi.fn(async (filter, data) => { mappings.set(mappingKey(filter), data) }),
+    getEntry: vi.fn(async filter => entries.get(entryKey(filter))),
+    claimEntry: vi.fn(async (filter, data) => {
+      const key = entryKey(filter)
+      const entry = entries.get(key)
       if (entry && entry.status !== 'failed') return { claimed: false, entry }
-      entry = { ...data, status: 'creating' }; return { claimed: true, entry }
+      const claimed = { ...data, status: 'creating' }
+      entries.set(key, claimed)
+      return { claimed: true, entry: claimed }
     }),
-    updateEntry: vi.fn(async (_filter, data) => { entry = { ...entry, ...data } }),
+    updateEntry: vi.fn(async (filter, data) => {
+      const key = entryKey(filter)
+      entries.set(key, { ...entries.get(key), ...data })
+    }),
   }
-  integration = createIntegration({ client, sage: api, repository, sourceKey: 'synthetic-bookworks' })
-  app = express().use(express.json()).use('/api/bookworks', createRouter(client, integration))
+  app = express().use(express.json()).use('/api/bookworks', createRouter(client, options => {
+    const { entityId } = resolveIntacctEntity(options.entityId)
+    const api = createSageClient({ ...sageOptions, entityId })
+    return createIntegration({ ...options, sage: api, repository, sourceKey })
+  }))
 })
 afterEach(async () => {
   for (const server of [bw, sage]) server.closeAllConnections()
   await Promise.all([bw, sage].map(server => new Promise(resolve => server.close(resolve))))
 })
 
-it('creates only a draft in A210 with correct CAD debits and automatic AP credit', async () => {
+it('defaults to a T010 draft with correct CAD debits and automatic AP credit', async () => {
   const context = await call('get', '/invoices/501/intacct-context')
-  expect(context.body).toMatchObject({ entityId: 'A210', company: 'Gen7 LP' })
-  expect(repository.getMapping).toHaveBeenCalledWith({ sourceKey: 'synthetic-bookworks', entityId: 'A210', vendorCode: 'EXAMPLE' })
-  expect(repository.getEntry).toHaveBeenCalledWith({ sourceKey: 'synthetic-bookworks', entityId: 'A210', invoiceId: 501 })
+  expect(context.body).toMatchObject({ entityId: 'T010', company: 'Test company' })
+  expect(repository.getMapping).toHaveBeenCalledWith({ sourceKey, entityId: 'T010', vendorCode: 'EXAMPLE' })
+  expect(repository.getEntry).toHaveBeenCalledWith({ sourceKey, entityId: 'T010', invoiceId: 501 })
   const p = await preview()
   expect(p.status).toBe(200)
-  expect(p.body).toMatchObject({ entityId: 'A210', company: 'Gen7 LP', costCents: 7292380, hstCents: 948009, totalCents: 8240389, cogsAccount: '50200', currency: 'CAD', postingDate: '2026-10-20', dueDate: '2026-10-28' })
+  expect(p.body).toMatchObject({ entityId: 'T010', company: 'Test company', costCents: 7292380, hstCents: 948009, totalCents: 8240389, cogsAccount: '50200', currency: 'CAD', postingDate: '2026-10-20', dueDate: '2026-10-28' })
   const result = await create(p.body.hash)
   expect(result.status).toBe(200)
-  expect(result.body).toMatchObject({ billKey: '9001', entityId: 'A210', state: 'draft' })
-  expect(repository.claimEntry).toHaveBeenCalledWith({ sourceKey: 'synthetic-bookworks', entityId: 'A210', invoiceId: 501 }, expect.any(Object))
+  expect(result.body).toMatchObject({ billKey: '9001', entityId: 'T010', state: 'draft' })
+  expect(repository.claimEntry).toHaveBeenCalledWith({ sourceKey, entityId: 'T010', invoiceId: 501 }, expect.any(Object))
   const queries = sageState.requests.filter(r => r.path === '/services/core/query')
   expect(queries.map(r => r.body.object)).toEqual(['accounts-payable/vendor', 'accounts-payable/vendor', 'accounts-payable/bill'])
-  expect(queries.every(r => r.entity === 'A210')).toBe(true)
+  expect(queries.every(r => r.entity === 'T010')).toBe(true)
+  expect(queries[0].body).not.toHaveProperty('filterExpression')
+  expect(queries[1].body).not.toHaveProperty('filterExpression')
+  expect(queries[2].body.filterExpression).toBe('1 and 2')
   const sent = sageState.requests.find(r => r.path === '/objects/accounts-payable/bill')
-  expect(sent.entity).toBe('A210')
+  expect(sent.entity).toBe('T010')
   expect(sent.body.state).toBe('draft')
   expect(sent.body.lines.map(line => [line.glAccount.id, line.txnAmount])).toEqual([['50200', '72923.80'], ['22000', '9480.09']])
   expect(sent.body.currency).toEqual({ baseCurrency: 'CAD', txnCurrency: 'CAD' })
-  expect(sent.body.lines.every(line => line.dimensions.location.id === 'A210' && line.taxEntries[0].txnTaxAmount === '0')).toBe(true)
-  expect(entry.status).toBe('created')
+  expect(sent.body.lines.every(line => line.dimensions.location.id === 'T010' && line.taxEntries[0].txnTaxAmount === '0')).toBe(true)
+  expect(testEntry().status).toBe('created')
 })
 
 it('supports Freight and a zero-HST invoice without inventing tax', async () => {
@@ -89,20 +113,85 @@ it('enforces update permission for mapping, preview, and draft creation', async 
   expect(sageState.requests).toHaveLength(0)
 })
 
-it('saves only a verified vendor mapping scoped to source and A210', async () => {
-  expect((await call('put', '/invoices/501/vendor-mapping', { vendorId: 'INVALID' })).status).toBe(400)
+it('looks up shared vendors in the selected entity and saves isolated mappings', async () => {
+  const productionKey = fixtureMappingKey('A210')
+  mappings.delete(productionKey)
+  const testMapping = mappings.get(fixtureMappingKey('T010'))
+  const lookups = await Promise.all([
+    call('get', '/intacct/vendors?q=Example'),
+    call('get', '/intacct/vendors?q=Example', undefined, true, 'A210'),
+  ])
+  expect(lookups.map(res => res.status)).toEqual([200, 200])
+  expect(lookups.map(res => res.body.vendors[0].id)).toEqual(['V001', 'V001'])
+  expect(sageState.requests.map(req => req.entity).sort()).toEqual(['A210', 'T010'])
+  const context = await call('get', '/invoices/501/intacct-context', undefined, true, 'A210')
+  expect(context.body).toMatchObject({ entityId: 'A210', company: 'Gen7 LP', mapping: null })
+  expect((await call('put', '/invoices/501/vendor-mapping', { vendorId: 'INVALID' }, true, 'A210')).status).toBe(400)
   expect(repository.saveMapping).not.toHaveBeenCalled()
-  expect((await call('put', '/invoices/501/vendor-mapping', { vendorId: 'V001' })).status).toBe(200)
-  expect(repository.saveMapping).toHaveBeenCalledWith({ sourceKey: 'synthetic-bookworks', entityId: 'A210', vendorCode: 'EXAMPLE' }, expect.objectContaining({ vendorId: 'V001', updatedBy: 'reviewer@example.test' }))
+  expect((await call('put', '/invoices/501/vendor-mapping', { vendorId: 'V001' }, true, 'A210')).status).toBe(200)
+  expect(repository.saveMapping).toHaveBeenCalledWith({ sourceKey, entityId: 'A210', vendorCode: 'EXAMPLE' }, expect.objectContaining({ vendorId: 'V001', updatedBy: 'reviewer@example.test' }))
+  expect(mappings.get(productionKey)).toMatchObject({ vendorId: 'V001' })
+  expect(mappings.get(fixtureMappingKey('T010'))).toBe(testMapping)
+  expect(sageState.requests.slice(-2).map(req => req.entity)).toEqual(['A210', 'A210'])
+})
+
+it('rejects cross-entity previews and keeps the same invoice independent in each entity', async () => {
+  const testPreview = await preview()
+  const prodPreview = await preview('fuel', 'A210')
+  expect(testPreview.status).toBe(200)
+  expect(prodPreview.status).toBe(200)
+  expect(prodPreview.body).toMatchObject({ entityId: 'A210', company: 'Gen7 LP', vendor: { id: testPreview.body.vendor.id } })
+  expect(testPreview.body.hash).not.toBe(prodPreview.body.hash)
+  expect((await create(testPreview.body.hash, 'A210')).status).toBe(409)
+  expect((await create(prodPreview.body.hash)).status).toBe(409)
+  expect(repository.claimEntry).not.toHaveBeenCalled()
+  expect(sageState.bills).toHaveLength(0)
+
+  // Create one draft then the other to prove each duplicate search only sees its own entity.
+  const testDraft = await create(testPreview.body.hash)
+  const prodDraft = await create(prodPreview.body.hash, 'A210')
+  expect(testDraft.status).toBe(200)
+  expect(prodDraft.status).toBe(200)
+  expect(testDraft.body).toMatchObject({ entityId: 'T010', state: 'draft', alreadyCreated: false })
+  expect(prodDraft.body).toMatchObject({ entityId: 'A210', state: 'draft', alreadyCreated: false })
+  expect(repository.claimEntry.mock.calls.map(([filter]) => filter.entityId)).toEqual(['T010', 'A210'])
+  expect(sageState.bills.map(bill => [bill.entityId, bill.billNumber])).toEqual([
+    ['T010', 'TEST-AP-501'], ['A210', 'TEST-AP-501'],
+  ])
+  const writes = sageState.requests.filter(req => req.path === '/objects/accounts-payable/bill')
+  expect(writes.every(req => req.body.lines.every(line => line.dimensions.location.id === req.entity))).toBe(true)
+  const productionContext = await call('get', '/invoices/501/intacct-context', undefined, true, 'A210')
+  expect(productionContext.body.entry).toMatchObject({ entityId: 'A210', billKey: prodDraft.body.billKey })
+  expect(testEntry().billKey).toBe(testDraft.body.billKey)
+})
+
+it('rejects invalid, blank, repeated, and structured entities across Intacct endpoints before side effects', async () => {
+  const attempts = [
+    ['get', '/intacct/vendors?q=Example&entityId=other'],
+    ['get', '/invoices/501/intacct-context?entityId='],
+    ['put', '/invoices/501/vendor-mapping?entityId=T010&entityId=A210', { vendorId: 'V001' }],
+    ['post', '/invoices/501/draft-preview?entityId%5B%5D=A210', { cogsType: 'fuel' }],
+    ['post', '/invoices/501/intacct-draft?entityId=%20T010', { cogsType: 'fuel', previewHash: 'a'.repeat(64) }],
+  ]
+  for (const [method, path, body] of attempts) {
+    const res = await call(method, path, body)
+    expect(res.status).toBe(400)
+    expect(res.body.message).toContain('T010 or A210')
+  }
+  expect(bwState.requests).toHaveLength(0)
+  expect(sageState.requests).toHaveLength(0)
+  expect(repository.getMapping).not.toHaveBeenCalled()
+  expect(repository.saveMapping).not.toHaveBeenCalled()
+  expect(repository.claimEntry).not.toHaveBeenCalled()
 })
 
 it('rejects unposted invoices, missing mappings, and inactive Intacct vendors', async () => {
   bwState.invoices[0].posted = false
   expect((await preview()).status).toBe(400)
   expect(sageState.requests).toHaveLength(0)
-  bwState.invoices[0].posted = true; mapping = null
+  bwState.invoices[0].posted = true; mappings.delete(fixtureMappingKey('T010'))
   expect((await preview()).status).toBe(400)
-  mapping = { vendorId: 'V001' }; sageState.mode = 'inactive'
+  mappings.set(fixtureMappingKey('T010'), { vendorId: 'V001' }); sageState.mode = 'inactive'
   expect((await preview()).status).toBe(400)
 })
 
@@ -132,7 +221,7 @@ it('does not create a second bill on repeated submission', async () => {
 })
 
 it('rejects a bill number already present in Intacct before any write', async () => {
-  sageState.bills.push({ key: 'old', billNumber: 'TEST-AP-501', state: 'posted' })
+  sageState.bills.push({ key: 'old', entityId: 'T010', billNumber: 'TEST-AP-501', state: 'posted' })
   const p = await preview()
   expect((await create(p.body.hash)).status).toBe(409)
   expect(sageState.requests.filter(r => r.path === '/objects/accounts-payable/bill')).toHaveLength(0)
@@ -143,7 +232,7 @@ it('marks a timed-out creation uncertain and blocks another POST, including conc
   const p = await preview()
   const results = await Promise.all([create(p.body.hash), create(p.body.hash)])
   expect(results.map(res => res.status).sort()).toEqual([409, 502])
-  expect(entry.status).toBe('uncertain')
+  expect(testEntry().status).toBe('uncertain')
   expect(sageState.bills).toHaveLength(1)
   expect((await create(p.body.hash)).status).toBe(409)
   expect(sageState.bills).toHaveLength(1)
@@ -155,7 +244,7 @@ it('allows retry after an explicit validation rejection without exposing upstrea
   const result = await create(p.body.hash)
   expect(result.status).toBe(502)
   expect(JSON.stringify(result.body)).not.toContain('Private validation diagnostic')
-  expect(entry.status).toBe('failed')
+  expect(testEntry().status).toBe('failed')
   sageState.mode = 'default'
   expect((await create(p.body.hash)).status).toBe(200)
 })
@@ -170,7 +259,7 @@ it('retains the reference when Intacct succeeds but saving the local result fail
   const result = await create(p.body.hash)
   expect(result.status).toBe(502)
   expect(result.body.message).toContain('9001')
-  expect(entry).toMatchObject({ status: 'uncertain', billKey: '9001' })
+  expect(testEntry()).toMatchObject({ status: 'uncertain', billKey: '9001' })
 })
 
 it('normalizes invoice ID lookups and handles missing IDs', async () => {

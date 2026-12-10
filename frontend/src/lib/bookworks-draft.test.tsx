@@ -92,7 +92,7 @@ const upload = () =>
     },
   })
 it('defaults to Fuel and requires an explicit preview and create action', async () => {
-  render(<BookworksDraft invoice={invoice} />)
+  render(<BookworksDraft entityId="A210" invoice={invoice} />)
   await ready()
   expect(screen.getByText(/A210 · Gen7 LP · CAD/)).toBeTruthy()
   expect(screen.getByLabelText<HTMLSelectElement>('COGS account').value).toBe('fuel')
@@ -107,20 +107,20 @@ it('defaults to Fuel and requires an explicit preview and create action', async 
     screen.getByText(/unposted for review in Intacct \(A210 · Gen7 LP\)/),
   ).toBeTruthy()
   fireEvent.click(
-    screen.getByRole<HTMLButtonElement>('button', { name: 'Create draft in Intacct' }),
+    screen.getByRole<HTMLButtonElement>('button', { name: 'Create draft in production Intacct' }),
   )
   await waitFor(() =>
     expect(screen.getByText(/Intacct draft reference: 9001/)).toBeTruthy(),
   )
   expect(screen.getByText(/Draft 9001 created in A210/)).toBeTruthy()
-  expect(api.createDraft).toHaveBeenCalledWith(501, 'fuel', preview.hash)
+  expect(api.createDraft).toHaveBeenCalledWith('A210', 501, 'fuel', preview.hash)
   expect(
-    screen.queryByRole('button', { name: 'Create draft in Intacct' }),
+    screen.queryByRole('button', { name: 'Create draft in production Intacct' }),
   ).toBeNull()
 })
 it('requires a saved vendor mapping before previewing', async () => {
   api.context.mockResolvedValue({ ...context, mapping: null })
-  render(<BookworksDraft invoice={invoice} />)
+  render(<BookworksDraft entityId="A210" invoice={invoice} />)
   await ready()
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Preview draft' }).disabled).toBe(
     true,
@@ -136,15 +136,35 @@ it('requires a saved vendor mapping before previewing', async () => {
     target: { value: 'V001' },
   })
   fireEvent.click(screen.getByRole<HTMLButtonElement>('button', { name: 'Save vendor mapping' }))
-  await waitFor(() => expect(api.saveMapping).toHaveBeenCalledWith(501, 'V001'))
+  await waitFor(() => expect(api.saveMapping).toHaveBeenCalledWith('A210', 501, 'V001'))
   await waitFor(() =>
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Preview draft' }).disabled).toBe(
       false,
     ),
   )
 })
+it('blocks draft actions when setup returns a different destination', async () => {
+  render(<BookworksDraft entityId="T010" invoice={invoice} />)
+  expect(
+    await screen.findByText(/returned a different Intacct entity/),
+  ).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Find vendors' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Preview draft' })).toBeNull()
+  expect(api.context).toHaveBeenCalledWith('T010', 501, expect.any(AbortSignal))
+})
+it('blocks creation when a preview returns a different destination', async () => {
+  api.preview.mockResolvedValue({ ...preview, entityId: 'T010' })
+  render(<BookworksDraft entityId="A210" invoice={invoice} />)
+  await ready()
+  fireEvent.click(screen.getByRole('button', { name: 'Preview draft' }))
+  expect(await screen.findByText(/preview for a different Intacct entity/)).toBeTruthy()
+  expect(
+    screen.queryByRole('button', { name: 'Create draft in production Intacct' }),
+  ).toBeNull()
+  expect(api.createDraft).not.toHaveBeenCalled()
+})
 it('blocks unposted invoices', async () => {
-  render(<BookworksDraft invoice={{ ...invoice, posted: false }} />)
+  render(<BookworksDraft entityId="A210" invoice={{ ...invoice, posted: false }} />)
   await waitFor(() =>
     expect(
       screen.getByText(
@@ -161,7 +181,7 @@ it.each([
   'suggests an account using matching PDF text (litre=%s)',
   async (hasLitre, account) => {
     inspect.mockResolvedValue({ hasText: true, matchesInvoice: true, hasLitre })
-    render(<BookworksDraft invoice={invoice} />)
+    render(<BookworksDraft entityId="A210" invoice={invoice} />)
     await ready()
     upload()
     await waitFor(() =>
@@ -188,7 +208,7 @@ it('keeps Fuel for scanned PDFs and blocks a mismatched PDF', async () => {
       matchesInvoice: false,
       hasLitre: true,
     })
-  render(<BookworksDraft invoice={invoice} />)
+  render(<BookworksDraft entityId="A210" invoice={invoice} />)
   await ready()
   upload()
   await waitFor(() => expect(screen.getByText(/no readable text/)).toBeTruthy())
@@ -208,29 +228,29 @@ it('keeps Fuel for scanned PDFs and blocks a mismatched PDF', async () => {
   )
 })
 it('invalidates the preview when COGS changes', async () => {
-  render(<BookworksDraft invoice={invoice} />)
+  render(<BookworksDraft entityId="A210" invoice={invoice} />)
   await ready()
   fireEvent.click(screen.getByRole<HTMLButtonElement>('button', { name: 'Preview draft' }))
   await waitFor(() =>
     expect(
-      screen.getByRole<HTMLButtonElement>('button', { name: 'Create draft in Intacct' }),
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Create draft in production Intacct' }),
     ).toBeTruthy(),
   )
   fireEvent.change(screen.getByLabelText<HTMLSelectElement>('COGS account'), {
     target: { value: 'freight' },
   })
   expect(
-    screen.queryByRole('button', { name: 'Create draft in Intacct' }),
+    screen.queryByRole('button', { name: 'Create draft in production Intacct' }),
   ).toBeNull()
 })
 it('refreshes creation status after an ambiguous failure', async () => {
   api.createDraft.mockRejectedValue(new Error('Check Intacct before retrying'))
-  render(<BookworksDraft invoice={invoice} />)
+  render(<BookworksDraft entityId="A210" invoice={invoice} />)
   await ready()
   fireEvent.click(screen.getByRole<HTMLButtonElement>('button', { name: 'Preview draft' }))
   await waitFor(() =>
     expect(
-      screen.getByRole<HTMLButtonElement>('button', { name: 'Create draft in Intacct' }),
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Create draft in production Intacct' }),
     ).toBeTruthy(),
   )
   api.context.mockResolvedValue({
@@ -238,7 +258,7 @@ it('refreshes creation status after an ambiguous failure', async () => {
     entry: { status: 'uncertain', billKey: null, entityId: 'A210' },
   })
   fireEvent.click(
-    screen.getByRole<HTMLButtonElement>('button', { name: 'Create draft in Intacct' }),
+    screen.getByRole<HTMLButtonElement>('button', { name: 'Create draft in production Intacct' }),
   )
   await waitFor(() =>
     expect(screen.getByText(/A creation attempt is in progress/)).toBeTruthy(),

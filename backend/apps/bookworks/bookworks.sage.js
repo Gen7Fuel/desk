@@ -1,9 +1,14 @@
 const BASE = 'https://api.intacct.com/ia/api/v1/'
-const ENTITY = 'A210'
-const COMPANY = 'Gen7 LP'
 const error = (message, status = 502) => Object.assign(new Error(message), { status })
 
-function createSageClient({ baseUrl = BASE, clientId, clientSecret, username = 'skimWS@GPMC Management Services', timeoutMs = 20000, allowHttp = false } = {}) {
+function resolveIntacctEntity(entityId = 'T010') {
+  if (entityId === 'T010') return { entityId, company: 'Test company' }
+  if (entityId === 'A210') return { entityId, company: 'Gen7 LP' }
+  throw error('Select Intacct entity T010 or A210.', 400)
+}
+
+function createSageClient({ baseUrl = BASE, clientId, clientSecret, username = 'skimWS@GPMC Management Services', timeoutMs = 20000, allowHttp = false, entityId } = {}) {
+  const { entityId: target } = resolveIntacctEntity(entityId)
   const base = new URL(baseUrl)
   if ((!allowHttp && base.protocol !== 'https:') || base.username || base.password) throw error('Invalid Intacct connection configuration.', 503)
   let tokenPromise
@@ -12,7 +17,7 @@ function createSageClient({ baseUrl = BASE, clientId, clientSecret, username = '
     try {
       response = await fetch(new URL(path, base), {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
-        headers: token ? { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-IA-API-Param-Entity': ENTITY } : { 'Content-Type': 'application/x-www-form-urlencoded' },
+        headers: token ? { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-IA-API-Param-Entity': target } : { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: token ? JSON.stringify(body) : body,
       })
       const data = await response.json().catch(() => null)
@@ -38,7 +43,8 @@ function createSageClient({ baseUrl = BASE, clientId, clientSecret, username = '
   }
   async function query(object, fields, filters, size = 25) {
     const data = await send('services/core/query', {
-      object, fields, filters, filterExpression: filters.map((_, i) => i + 1).join(' and '),
+      object, fields, filters,
+      ...(filters.length > 1 && { filterExpression: filters.map((_, i) => i + 1).join(' and ') }),
       filterParameters: { caseSensitiveComparison: false, includePrivate: true }, orderBy: [{ key: 'asc' }], start: 1, size,
     }, await token())
     if (!Array.isArray(data['ia::result'])) throw error('Intacct returned an unexpected query response.')
@@ -47,9 +53,9 @@ function createSageClient({ baseUrl = BASE, clientId, clientSecret, username = '
   async function getVendor(id) {
     const { rows, meta } = await query('accounts-payable/vendor', ['key', 'id', 'name', 'status'], [{ $eq: { id } }], 2)
     if (rows.length !== 1 || meta.next || Number(meta.totalCount) > 1 || rows[0].id !== id || rows[0].status !== 'active' || !rows[0].key) {
-      throw error(`Select an active, uniquely identified Intacct vendor in ${ENTITY}.`, 400)
+      throw error(`Select an active, uniquely identified Intacct vendor in ${target}.`, 400)
     }
-    return { id: rows[0].id, key: String(rows[0].key), name: String(rows[0].name || ''), entityId: ENTITY }
+    return { id: rows[0].id, key: String(rows[0].key), name: String(rows[0].name || ''), entityId: target }
   }
   return {
     getVendor,
@@ -71,9 +77,9 @@ function createSageClient({ baseUrl = BASE, clientId, clientSecret, username = '
   }
 }
 
-function configuredSage() {
-  return createSageClient({ clientId: process.env.SAGE_CLIENT_ID, clientSecret: process.env.SAGE_CLIENT_SECRET,
+function configuredSage(entityId) {
+  return createSageClient({ entityId, clientId: process.env.SAGE_CLIENT_ID, clientSecret: process.env.SAGE_CLIENT_SECRET,
     username: process.env.SAGE_USERNAME || 'skimWS@GPMC Management Services' })
 }
 
-module.exports = { createSageClient, configuredSage, ENTITY, COMPANY }
+module.exports = { createSageClient, configuredSage, resolveIntacctEntity }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type {
   BookworksContext,
+  BookworksEntityId,
   BookworksInvoice,
   BookworksPreview,
   IntacctVendor,
@@ -27,7 +28,15 @@ const money = (cents: number) =>
     maximumFractionDigits: 2,
   })
 
-export function BookworksDraft({ invoice }: { invoice: BookworksInvoice }) {
+export function BookworksDraft({
+  invoice,
+  entityId,
+  onWritePendingChange,
+}: {
+  invoice: BookworksInvoice
+  entityId: BookworksEntityId
+  onWritePendingChange?: (pending: boolean) => void
+}) {
   const [context, setContext] = useState<BookworksContext | null>(null)
   const [vendorSearch, setVendorSearch] = useState('')
   const [vendors, setVendors] = useState<Array<IntacctVendor>>([])
@@ -58,9 +67,14 @@ export function BookworksDraft({ invoice }: { invoice: BookworksInvoice }) {
     const controller = new AbortController()
     setBusy(true)
     bookworksIntacct
-      .context(invoice.id, controller.signal)
+      .context(entityId, invoice.id, controller.signal)
       .then((data) => {
         if (controller.signal.aborted) return
+        if (data.entityId !== entityId || (data.entry && data.entry.entityId !== entityId)) {
+          setContext(null)
+          setError(`Desk returned a different Intacct entity. Retry draft setup for ${entityId}.`)
+          return
+        }
         setContext(data)
         setVendorId(data.mapping?.vendorId || '')
       })
@@ -71,14 +85,16 @@ export function BookworksDraft({ invoice }: { invoice: BookworksInvoice }) {
         if (!controller.signal.aborted) setBusy(false)
       })
     return () => controller.abort()
-  }, [invoice.id, refresh])
+  }, [entityId, invoice.id, refresh])
 
+  const matchesEntity = context?.entityId === entityId
   const savedVendor = context?.mapping
   const mappingChanged = Boolean(vendorId && vendorId !== savedVendor?.vendorId)
   const blockedEntry =
     context?.entry &&
     ['creating', 'uncertain', 'created'].includes(context.entry.status)
   const canPreview =
+    matchesEntity &&
     !busy &&
     !pdfBusy &&
     !pdfMismatch &&
@@ -91,7 +107,7 @@ export function BookworksDraft({ invoice }: { invoice: BookworksInvoice }) {
     setError('')
     setVendorBusy(true)
     try {
-      const data = await bookworksIntacct.vendors(vendorSearch.trim())
+      const data = await bookworksIntacct.vendors(entityId, vendorSearch.trim())
       if (mounted.current) {
         setVendors(data.vendors)
         setVendorMore(data.hasMore)
@@ -103,12 +119,14 @@ export function BookworksDraft({ invoice }: { invoice: BookworksInvoice }) {
     }
   }
   async function saveVendor() {
+    if (!matchesEntity || busy || vendorBusy || !vendorId) return
+    onWritePendingChange?.(true)
     setError('')
     setBusy(true)
     setPreview(null)
     setNotice('')
     try {
-      const mapping = await bookworksIntacct.saveMapping(invoice.id, vendorId)
+      const mapping = await bookworksIntacct.saveMapping(entityId, invoice.id, vendorId)
       if (mounted.current) {
         setContext((current) => (current ? { ...current, mapping } : current))
         setNotice(
@@ -119,6 +137,7 @@ export function BookworksDraft({ invoice }: { invoice: BookworksInvoice }) {
       if (mounted.current) setError(message(err))
     } finally {
       if (mounted.current) setBusy(false)
+      onWritePendingChange?.(false)
     }
   }
   async function inspect(file?: File) {
@@ -163,12 +182,16 @@ export function BookworksDraft({ invoice }: { invoice: BookworksInvoice }) {
     }
   }
   async function showPreview() {
+    if (!canPreview || vendorBusy) return
     setBusy(true)
     setError('')
     setNotice('')
     setPreview(null)
     try {
-      const data = await bookworksIntacct.preview(invoice.id, cogsType)
+      const data = await bookworksIntacct.preview(entityId, invoice.id, cogsType)
+      if (data.entityId !== entityId) {
+        throw new Error(`Desk returned a preview for a different Intacct entity. Retry the preview for ${entityId}.`)
+      }
       if (mounted.current) setPreview(data)
     } catch (err) {
       if (mounted.current) setError(message(err))
@@ -177,16 +200,21 @@ export function BookworksDraft({ invoice }: { invoice: BookworksInvoice }) {
     }
   }
   async function createDraft() {
-    if (!preview) return
+    if (!canPreview || vendorBusy || preview?.entityId !== entityId || preview.cogsType !== cogsType) return
+    onWritePendingChange?.(true)
     setBusy(true)
     setError('')
     setNotice('')
     try {
       const result = await bookworksIntacct.createDraft(
+        entityId,
         invoice.id,
         cogsType,
         preview.hash,
       )
+      if (result.entityId !== entityId) {
+        throw new Error('Intacct reported a different draft destination. Check Intacct before retrying.')
+      }
       if (mounted.current) {
         setNotice(
           `Draft ${result.billKey} ${result.alreadyCreated ? 'already exists' : 'created'} in ${result.entityId}. It has not been posted.`,
@@ -213,6 +241,7 @@ export function BookworksDraft({ invoice }: { invoice: BookworksInvoice }) {
       }
     } finally {
       if (mounted.current) setBusy(false)
+      onWritePendingChange?.(false)
     }
   }
 
@@ -269,7 +298,7 @@ export function BookworksDraft({ invoice }: { invoice: BookworksInvoice }) {
         </Button>
       )}
       {busy && !context && <p role="status">Loading vendor mapping…</p>}
-      {context && !blockedEntry && invoice.posted === true && (
+      {matchesEntity && !blockedEntry && invoice.posted === true && (
         <>
           <div className="space-y-3 rounded-md bg-muted/30 p-4">
             <p className="text-sm">
@@ -401,7 +430,7 @@ export function BookworksDraft({ invoice }: { invoice: BookworksInvoice }) {
           </Button>
         </>
       )}
-      {preview && !blockedEntry && (
+      {matchesEntity && preview?.entityId === entityId && !blockedEntry && (
         <div className="space-y-3" aria-label="Draft preview">
           <h3 className="font-medium">
             Draft preview — {preview.invoiceNumber}
@@ -455,7 +484,11 @@ export function BookworksDraft({ invoice }: { invoice: BookworksInvoice }) {
             }
             onClick={() => void createDraft()}
           >
-            {busy ? 'Creating…' : 'Create draft in Intacct'}
+            {busy
+              ? 'Creating…'
+              : entityId === 'A210'
+                ? 'Create draft in production Intacct'
+                : 'Create draft in Intacct'}
           </Button>
         </div>
       )}

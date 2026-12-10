@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Desk Bookworks invoice lookup
-  version: 1.1.0
+  version: 1.2.0
   description: Bookworks AP lookup and Intacct draft creation. Read requires hub.intacct.read; writes additionally require hub.intacct.update. Credentials stay on the backend.
 security:
   - bearerAuth: []
@@ -49,15 +49,16 @@ paths:
   /api/bookworks/intacct/vendors:
     get:
       operationId: searchBookworksIntacctVendors
-      summary: Find active Intacct vendors by name in A210
+      summary: Find active Intacct vendors by name in the selected entity
       parameters:
+        - $ref: '#/components/parameters/EntityId'
         - in: query
           name: q
           required: true
           schema: { type: string, minLength: 2, maxLength: 100 }
       responses:
         '200': { description: 'Object with vendors array (id, key, name) and hasMore boolean' }
-        '400': { description: Invalid search }
+        '400': { description: Invalid search or entity }
         '401': { description: Invalid Desk authentication }
         '403': { description: Missing read permission }
         '502': { description: Sanitized upstream error }
@@ -65,12 +66,13 @@ paths:
   /api/bookworks/invoices/{invoiceId}/intacct-context:
     parameters:
       - $ref: '#/components/parameters/InvoiceId'
+      - $ref: '#/components/parameters/EntityId'
     get:
       operationId: getBookworksIntacctContext
-      summary: Read saved vendor mapping and existing creation status
+      summary: Read the selected entity and its saved mapping and creation status
       responses:
-        '200': { description: 'Entity A210, label Gen7 LP, nullable mapping (vendorId, vendorName), nullable entry (status, billKey, entityId)' }
-        '400': { description: Invalid ID }
+        '200': { description: 'Entity ID, company label, nullable mapping (vendorId, vendorName), nullable entry (status, billKey, entityId)' }
+        '400': { description: Invalid invoice ID or entity }
         '401': { description: Invalid Desk authentication }
         '403': { description: Missing read permission }
         '404': { description: Source invoice not found }
@@ -78,9 +80,10 @@ paths:
   /api/bookworks/invoices/{invoiceId}/vendor-mapping:
     parameters:
       - $ref: '#/components/parameters/InvoiceId'
+      - $ref: '#/components/parameters/EntityId'
     put:
       operationId: saveBookworksVendorMapping
-      summary: Save verified active Intacct vendor for this Bookworks vendor and A210
+      summary: Save a verified vendor mapping for this Bookworks vendor and selected entity
       requestBody:
         required: true
         content:
@@ -92,7 +95,7 @@ paths:
                 vendorId: { type: string, minLength: 1, maxLength: 100 }
       responses:
         '200': { description: 'Saved mapping with vendorId and vendorName' }
-        '400': { description: Invalid ID or inactive/nonunique vendor }
+        '400': { description: Invalid invoice ID or entity or inactive/nonunique vendor }
         '401': { description: Invalid Desk authentication }
         '403': { description: Missing read/update permission }
         '404': { description: Source invoice not found }
@@ -100,6 +103,7 @@ paths:
   /api/bookworks/invoices/{invoiceId}/draft-preview:
     parameters:
       - $ref: '#/components/parameters/InvoiceId'
+      - $ref: '#/components/parameters/EntityId'
     post:
       operationId: previewBookworksIntacctDraft
       summary: Validate posted source invoice and preview balanced CAD draft
@@ -113,8 +117,8 @@ paths:
               properties:
                 cogsType: { type: string, enum: [fuel, freight] }
       responses:
-        '200': { description: 'Preview with SHA256 hash, source identifiers, vendor, A210, CAD, dates, cogsType/account and integer costCents/hstCents/totalCents. HST 22000; automatic vendor-default AP offset.' }
-        '400': { description: Unposted invoice, missing mapping, invalid source amounts/dates or inactive vendor }
+        '200': { description: 'Preview with an entity-bound SHA256 hash, source identifiers, vendor, entity ID, company label, CAD, dates, cogsType/account and integer costCents/hstCents/totalCents. HST 22000; automatic vendor-default AP offset.' }
+        '400': { description: Invalid entity or invoice ID, unposted invoice, missing mapping, invalid source amounts/dates or inactive vendor }
         '401': { description: Invalid Desk authentication }
         '403': { description: Missing read/update permission }
         '404': { description: Source invoice not found }
@@ -122,10 +126,11 @@ paths:
   /api/bookworks/invoices/{invoiceId}/intacct-draft:
     parameters:
       - $ref: '#/components/parameters/InvoiceId'
+      - $ref: '#/components/parameters/EntityId'
     post:
       operationId: createBookworksIntacctDraft
       summary: Create an unposted AP bill using a fresh validated preview
-      description: Server enforces entity and line location A210, CAD and draft state. Source is reloaded. Local unique invoice reservation and vendor/bill-number lookup prevent repeat writes. Ambiguous outcomes block retry for manual reconciliation.
+      description: Server enforces the validated entity as the bill line location, CAD and draft state. The preview must match the selected entity and the reloaded source. An entity-scoped invoice reservation and vendor/bill-number lookup prevent repeat writes in that entity. Ambiguous outcomes block retry for manual reconciliation.
       requestBody:
         required: true
         content:
@@ -137,8 +142,8 @@ paths:
                 cogsType: { type: string, enum: [fuel, freight] }
                 previewHash: { type: string, pattern: '^[a-f0-9]{64}$' }
       responses:
-        '200': { description: 'billKey, alreadyCreated boolean, entityId A210 and state draft' }
-        '400': { description: Invalid preview or ineligible invoice }
+        '200': { description: 'billKey, alreadyCreated boolean, selected entityId and state draft' }
+        '400': { description: Invalid entity or preview or ineligible invoice }
         '401': { description: Invalid Desk authentication }
         '403': { description: Missing read/update permission }
         '404': { description: Source invoice not found }
@@ -146,6 +151,12 @@ paths:
         '502': { description: 'Rejected or ambiguous upstream result. Ambiguous creation requires checking Intacct before retrying.' }
 components:
   parameters:
+    EntityId:
+      in: query
+      name: entityId
+      required: false
+      description: Select Test company (T010) or production Gen7 LP (A210). Defaults to T010 only when omitted. Blank, repeated or invalid values return 400. Vendor mappings and bill history are scoped to the selected entity.
+      schema: { type: string, enum: [T010, A210], default: T010 }
     InvoiceId:
       in: path
       name: invoiceId
