@@ -122,11 +122,9 @@ it('defaults to Fuel and requires an explicit preview and create action', async 
 it('requires a saved vendor mapping before previewing', async () => {
   api.context.mockResolvedValue({ ...context, mapping: null })
   render(<BookworksDraft entityId="A210" invoice={invoice} />)
-  await ready()
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Preview draft' }).disabled).toBe(
-    true,
-  )
-  fireEvent.change(screen.getByLabelText('Intacct vendor name'), {
+  const search = await screen.findByLabelText('Intacct vendor name')
+  expect(screen.queryByRole('button', { name: 'Preview draft' })).toBeNull()
+  fireEvent.change(search, {
     target: { value: 'Example' },
   })
   fireEvent.click(screen.getByRole<HTMLButtonElement>('button', { name: 'Find vendors' }))
@@ -248,12 +246,14 @@ it('invalidates the preview when COGS changes', async () => {
       screen.getByRole<HTMLButtonElement>('button', { name: 'Create draft in production Intacct' }),
     ).toBeTruthy(),
   )
+  fireEvent.click(screen.getByRole('button', { name: 'Change coding' }))
   fireEvent.change(screen.getByLabelText<HTMLSelectElement>('COGS account'), {
     target: { value: 'freight' },
   })
   expect(
     screen.queryByRole('button', { name: 'Create draft in production Intacct' }),
   ).toBeNull()
+  expect(api.createDraft).not.toHaveBeenCalled()
 })
 it('refreshes creation status after an ambiguous failure', async () => {
   api.createDraft.mockRejectedValue(new Error('Check Intacct before retrying'))
