@@ -47,8 +47,8 @@ const preview = {
   vendor,
   cogsType: 'fuel',
   cogsAccount: '50200',
-  entityId: 'T010',
-  company: 'Test company',
+  entityId: 'A210',
+  company: 'Gen7 LP',
   currency: 'CAD',
   costCents: 10000,
   hstCents: 1300,
@@ -60,8 +60,8 @@ const preview = {
 const context = {
   mapping,
   entry: null,
-  entityId: 'T010',
-  company: 'Test company',
+  entityId: 'A210',
+  company: 'Gen7 LP',
 }
 beforeEach(() => {
   vi.resetAllMocks()
@@ -72,7 +72,7 @@ beforeEach(() => {
   api.createDraft.mockResolvedValue({
     billKey: '9001',
     alreadyCreated: false,
-    entityId: 'T010',
+    entityId: 'A210',
     state: 'draft',
   })
 })
@@ -94,7 +94,7 @@ const upload = () =>
 it('defaults to Fuel and requires an explicit preview and create action', async () => {
   render(<BookworksDraft invoice={invoice} />)
   await ready()
-  expect(screen.getByText(/T010 · Test company · CAD/)).toBeTruthy()
+  expect(screen.getByText(/A210 · Gen7 LP · CAD/)).toBeTruthy()
   expect(screen.getByLabelText<HTMLSelectElement>('COGS account').value).toBe('fuel')
   expect(api.createDraft).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole<HTMLButtonElement>('button', { name: 'Preview draft' }))
@@ -104,7 +104,7 @@ it('defaults to Fuel and requires an explicit preview and create action', async 
   expect(screen.getByText('HST — 22000')).toBeTruthy()
   expect(screen.getByText('113.00')).toBeTruthy()
   expect(
-    screen.getByText(/unposted for review in Intacct \(T010 · Test company\)/),
+    screen.getByText(/unposted for review in Intacct \(A210 · Gen7 LP\)/),
   ).toBeTruthy()
   fireEvent.click(
     screen.getByRole<HTMLButtonElement>('button', { name: 'Create draft in Intacct' }),
@@ -112,7 +112,7 @@ it('defaults to Fuel and requires an explicit preview and create action', async 
   await waitFor(() =>
     expect(screen.getByText(/Intacct draft reference: 9001/)).toBeTruthy(),
   )
-  expect(screen.getByText(/Draft 9001 created in T010/)).toBeTruthy()
+  expect(screen.getByText(/Draft 9001 created in A210/)).toBeTruthy()
   expect(api.createDraft).toHaveBeenCalledWith(501, 'fuel', preview.hash)
   expect(
     screen.queryByRole('button', { name: 'Create draft in Intacct' }),
@@ -235,7 +235,7 @@ it('refreshes creation status after an ambiguous failure', async () => {
   )
   api.context.mockResolvedValue({
     ...context,
-    entry: { status: 'uncertain', billKey: null, entityId: 'T010' },
+    entry: { status: 'uncertain', billKey: null, entityId: 'A210' },
   })
   fireEvent.click(
     screen.getByRole<HTMLButtonElement>('button', { name: 'Create draft in Intacct' }),

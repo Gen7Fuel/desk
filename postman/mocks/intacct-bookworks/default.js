@@ -10,7 +10,7 @@ function createHandler(state = {}) {
     req.on('data', c => chunks.push(c))
     req.on('end', () => {
       if (path === '/oauth2/token') return send(200, { access_token: 'synthetic-sage-token' })
-      if (req.headers.authorization !== 'Bearer synthetic-sage-token' || req.headers['x-ia-api-param-entity'] !== 'T010') return send(403, {})
+      if (req.headers.authorization !== 'Bearer synthetic-sage-token' || req.headers['x-ia-api-param-entity'] !== 'A210') return send(403, {})
       let body
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { return send(400, {}) }
       state.requests?.push({ path, body, entity: req.headers['x-ia-api-param-entity'] })
@@ -28,7 +28,7 @@ function createHandler(state = {}) {
         return send(501, {})
       }
       if (body?.state !== 'draft' || !Array.isArray(body.lines) || body.lines.length === 0 ||
-          body.lines.some(line => line?.dimensions?.location?.id !== 'T010')) return send(400, {})
+          body.lines.some(line => line?.dimensions?.location?.id !== 'A210')) return send(400, {})
       if (state.mode === 'reject') return send(400, { message: 'Private validation diagnostic' })
       state.bills.push({ key: '9001', billNumber: body.billNumber, state: body.state })
       if (state.mode === 'timeout') return setTimeout(() => send(201, { 'ia::result': { key: '9001' } }), 250)

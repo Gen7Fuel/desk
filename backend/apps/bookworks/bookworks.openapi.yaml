@@ -49,7 +49,7 @@ paths:
   /api/bookworks/intacct/vendors:
     get:
       operationId: searchBookworksIntacctVendors
-      summary: Find active Intacct vendors by name in T010
+      summary: Find active Intacct vendors by name in A210
       parameters:
         - in: query
           name: q
@@ -69,7 +69,7 @@ paths:
       operationId: getBookworksIntacctContext
       summary: Read saved vendor mapping and existing creation status
       responses:
-        '200': { description: 'Entity T010, label Test company, nullable mapping (vendorId, vendorName), nullable entry (status, billKey, entityId)' }
+        '200': { description: 'Entity A210, label Gen7 LP, nullable mapping (vendorId, vendorName), nullable entry (status, billKey, entityId)' }
         '400': { description: Invalid ID }
         '401': { description: Invalid Desk authentication }
         '403': { description: Missing read permission }
@@ -80,7 +80,7 @@ paths:
       - $ref: '#/components/parameters/InvoiceId'
     put:
       operationId: saveBookworksVendorMapping
-      summary: Save verified active Intacct vendor for this Bookworks vendor and T010
+      summary: Save verified active Intacct vendor for this Bookworks vendor and A210
       requestBody:
         required: true
         content:
@@ -113,7 +113,7 @@ paths:
               properties:
                 cogsType: { type: string, enum: [fuel, freight] }
       responses:
-        '200': { description: 'Preview with SHA256 hash, source identifiers, vendor, T010, CAD, dates, cogsType/account and integer costCents/hstCents/totalCents. HST 22000; automatic vendor-default AP offset.' }
+        '200': { description: 'Preview with SHA256 hash, source identifiers, vendor, A210, CAD, dates, cogsType/account and integer costCents/hstCents/totalCents. HST 22000; automatic vendor-default AP offset.' }
         '400': { description: Unposted invoice, missing mapping, invalid source amounts/dates or inactive vendor }
         '401': { description: Invalid Desk authentication }
         '403': { description: Missing read/update permission }
@@ -125,7 +125,7 @@ paths:
     post:
       operationId: createBookworksIntacctDraft
       summary: Create an unposted AP bill using a fresh validated preview
-      description: Server temporarily enforces test entity and line location T010, CAD and draft state. Source is reloaded. Local unique invoice reservation and vendor/bill-number lookup prevent repeat writes. Ambiguous outcomes block retry for manual reconciliation.
+      description: Server enforces entity and line location A210, CAD and draft state. Source is reloaded. Local unique invoice reservation and vendor/bill-number lookup prevent repeat writes. Ambiguous outcomes block retry for manual reconciliation.
       requestBody:
         required: true
         content:
@@ -137,7 +137,7 @@ paths:
                 cogsType: { type: string, enum: [fuel, freight] }
                 previewHash: { type: string, pattern: '^[a-f0-9]{64}$' }
       responses:
-        '200': { description: 'billKey, alreadyCreated boolean, entityId T010 and state draft' }
+        '200': { description: 'billKey, alreadyCreated boolean, entityId A210 and state draft' }
         '400': { description: Invalid preview or ineligible invoice }
         '401': { description: Invalid Desk authentication }
         '403': { description: Missing read/update permission }
