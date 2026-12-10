@@ -1,6 +1,6 @@
 const crypto = require('node:crypto')
 const bookworks = require('./bookworks.service')
-const { configuredSage, ENTITY } = require('./bookworks.sage')
+const { configuredSage, ENTITY, COMPANY } = require('./bookworks.sage')
 const error = (message, status = 400) => Object.assign(new Error(message), { status })
 const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
@@ -37,7 +37,7 @@ function buildPreview(invoice, vendor, cogsType) {
   const costCents = totalCents - hstCents
   if (hstCents < 0 || costCents <= 0) throw error('The HST or COGS amount is invalid. Review the invoice manually.')
   const preview = {
-    invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber, entityId: ENTITY, company: 'Gen7 LP', currency: 'CAD',
+    invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber, entityId: ENTITY, company: COMPANY, currency: 'CAD',
     vendor, cogsType, cogsAccount: cogsType === 'fuel' ? '50200' : '51050',
     invoiceDate: calendarDate(invoice.invoiceDate), postingDate: calendarDate(invoice.invoiceDate), dueDate: calendarDate(invoice.dueDate),
     costCents, hstCents, totalCents,
@@ -92,7 +92,7 @@ function createIntegration({ client, sage, repository, sourceKey } = {}) {
         invoice.vendorCode ? db().getMapping(mappingFilter(invoice)) : null,
         db().getEntry(entryFilter(id)),
       ])
-      return { entityId: ENTITY, company: 'Gen7 LP', mapping: mapping ? { vendorId: mapping.vendorId, vendorName: mapping.vendorName } : null, entry: publicEntry(entry) }
+      return { entityId: ENTITY, company: COMPANY, mapping: mapping ? { vendorId: mapping.vendorId, vendorName: mapping.vendorName } : null, entry: publicEntry(entry) }
     },
     async vendors(q) {
       if (typeof q !== 'string' || q.trim().length < 2 || q.trim().length > 100) throw error('Enter at least two characters of the Intacct vendor name.')

@@ -189,7 +189,7 @@ export function BookworksDraft({ invoice }: { invoice: BookworksInvoice }) {
       )
       if (mounted.current) {
         setNotice(
-          `Draft ${result.billKey} ${result.alreadyCreated ? 'already exists' : 'created'} in A210 / Gen7 LP. It has not been posted.`,
+          `Draft ${result.billKey} ${result.alreadyCreated ? 'already exists' : 'created'} in ${result.entityId}. It has not been posted.`,
         )
         setContext((current) =>
           current
@@ -198,7 +198,7 @@ export function BookworksDraft({ invoice }: { invoice: BookworksInvoice }) {
                 entry: {
                   status: 'created',
                   billKey: result.billKey,
-                  entityId: 'A210',
+                  entityId: result.entityId,
                 },
               }
             : current,
@@ -224,8 +224,9 @@ export function BookworksDraft({ invoice }: { invoice: BookworksInvoice }) {
       <div>
         <h2 className="text-lg font-semibold">Create draft AP bill</h2>
         <p className="text-sm text-muted-foreground">
-          A210 · Gen7 LP · CAD. The invoice and posting dates use the Bookworks
-          invoice date; the Bookworks due date is retained.
+          {context && `${context.entityId} · ${context.company} · CAD. `}
+          The invoice and posting dates use the Bookworks invoice date; the
+          Bookworks due date is retained.
         </p>
       </div>
       {invoice.posted !== true && (
@@ -445,7 +446,8 @@ export function BookworksDraft({ invoice }: { invoice: BookworksInvoice }) {
             </TableBody>
           </Table>
           <p className="text-sm text-muted-foreground">
-            The draft will remain unposted for review in Intacct.
+            The draft will remain unposted for review in Intacct (
+            {preview.entityId} · {preview.company}).
           </p>
           <Button
             disabled={

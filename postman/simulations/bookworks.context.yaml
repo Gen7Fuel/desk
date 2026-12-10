@@ -20,9 +20,11 @@ limitations:
   - The installed Postman CLI reports unknown command for status; owner mock discovery was skipped.
 
 draft_coverage:
-  - Active vendor mapping and saved selections scoped to source server and A210.
+  - Active vendor mapping and saved selections scoped to source server and T010.
+  - Synthetic Intacct requires T010 in the entity header and bill line location, and accepts draft bills only.
   - Posted-only, cent-balanced CAD drafts; Fuel 50200 or Freight 51050, HST 22000, automatic AP credit.
   - Source and mapping are revalidated against a preview hash before sending.
   - HTTP simulations cover duplicate bills, concurrent creation, stale previews, validation rejections, timeout ambiguity, and reference persistence failure.
   - Financial writes only reach the synthetic Intacct handler; no live AP bill is created by tests.
   - MongoDB unique-index behavior is implemented but not exercised against a live database by these tests.
+  - Live T010 vendor access, GL account availability, and tax solution/detail keys are unverified.
