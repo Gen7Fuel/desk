@@ -52,6 +52,7 @@ const preview = {
   currency: 'CAD',
   costCents: 10000,
   hstCents: 1300,
+  hstAccount: '20302',
   totalCents: 11300,
   invoiceDate: '2026-10-20',
   postingDate: '2026-10-20',
@@ -101,7 +102,7 @@ it('defaults to Fuel and requires an explicit preview and create action', async 
   await waitFor(() =>
     expect(screen.getByText('Accounts Payable — vendor default')).toBeTruthy(),
   )
-  expect(screen.getByText('HST — 22000')).toBeTruthy()
+  expect(screen.getByText('HST — 20302')).toBeTruthy()
   expect(screen.getByText('113.00')).toBeTruthy()
   expect(
     screen.getByText(/unposted for review in Intacct \(A210 · Gen7 LP\)/),
@@ -158,6 +159,17 @@ it('blocks creation when a preview returns a different destination', async () =>
   await ready()
   fireEvent.click(screen.getByRole('button', { name: 'Preview draft' }))
   expect(await screen.findByText(/preview for a different Intacct entity/)).toBeTruthy()
+  expect(
+    screen.queryByRole('button', { name: 'Create draft in production Intacct' }),
+  ).toBeNull()
+  expect(api.createDraft).not.toHaveBeenCalled()
+})
+it('blocks creation when a preview has HST without the destination account', async () => {
+  api.preview.mockResolvedValue({ ...preview, hstAccount: undefined })
+  render(<BookworksDraft entityId="A210" invoice={invoice} />)
+  await ready()
+  fireEvent.click(screen.getByRole('button', { name: 'Preview draft' }))
+  expect(await screen.findByText(/missing the Intacct HST account/)).toBeTruthy()
   expect(
     screen.queryByRole('button', { name: 'Create draft in production Intacct' }),
   ).toBeNull()

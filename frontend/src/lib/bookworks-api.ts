@@ -76,6 +76,7 @@ export type BookworksPreview = {
   dueDate: string
   costCents: number
   hstCents: number
+  hstAccount: string
   totalCents: number
   hash: string
 }

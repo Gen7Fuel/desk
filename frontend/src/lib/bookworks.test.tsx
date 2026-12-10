@@ -216,6 +216,7 @@ it('defaults to Test and keeps mappings, previews and requests scoped to the sel
           dueDate: '2026-10-28',
           costCents: 12345,
           hstCents: 0,
+          hstAccount: '20302',
           totalCents: 12345,
         })
       case 'intacct-draft':

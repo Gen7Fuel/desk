@@ -1,6 +1,8 @@
 const crypto = require('node:crypto')
 const bookworks = require('./bookworks.service')
 const { configuredSage, resolveIntacctEntity } = require('./bookworks.sage')
+const BOOKWORKS_HST_ACCOUNT = '22000'
+const INTACCT_HST_ACCOUNT = '20302'
 const error = (message, status = 400) => Object.assign(new Error(message), { status })
 const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
@@ -31,7 +33,7 @@ function buildPreview(invoice, vendor, cogsType, target = resolveIntacctEntity()
     if (amount < 0) throw error('A Bookworks distribution has a negative amount. Review the invoice manually.')
     const signed = ['C', 'CREDIT'].includes(direction) ? -amount : amount
     distributionCents += signed
-    if (String(line.glAccountCode).trim() === '22000') hstCents += signed
+    if (String(line.glAccountCode).trim() === BOOKWORKS_HST_ACCOUNT) hstCents += signed
   }
   if (distributionCents !== totalCents) throw error('Bookworks distributions do not balance to the invoice total. Review the invoice before creating a draft.')
   const costCents = totalCents - hstCents
@@ -40,7 +42,7 @@ function buildPreview(invoice, vendor, cogsType, target = resolveIntacctEntity()
     invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber, ...target, currency: 'CAD',
     vendor, cogsType, cogsAccount: cogsType === 'fuel' ? '50200' : '51050',
     invoiceDate: calendarDate(invoice.invoiceDate), postingDate: calendarDate(invoice.invoiceDate), dueDate: calendarDate(invoice.dueDate),
-    costCents, hstCents, totalCents,
+    costCents, hstCents, hstAccount: INTACCT_HST_ACCOUNT, totalCents,
   }
   preview.hash = hash({ invoice, preview })
   return preview
@@ -48,7 +50,7 @@ function buildPreview(invoice, vendor, cogsType, target = resolveIntacctEntity()
 
 function buildBill(preview) {
   const lines = [{ account: preview.cogsAccount, cents: preview.costCents, memo: `COGS ${preview.cogsType}` }]
-  if (preview.hstCents) lines.push({ account: '22000', cents: preview.hstCents, memo: 'HST from Bookworks GL 22000' })
+  if (preview.hstCents) lines.push({ account: preview.hstAccount, cents: preview.hstCents, memo: `HST from Bookworks GL ${BOOKWORKS_HST_ACCOUNT}` })
   return {
     billNumber: preview.invoiceNumber, vendor: { id: preview.vendor.id },
     description: `Bookworks invoice ${preview.invoiceNumber}`, referenceNumber: `Bookworks #${preview.invoiceId}`,
@@ -61,7 +63,7 @@ function buildBill(preview) {
       glAccount: { id: line.account }, txnAmount: (line.cents / 100).toFixed(2),
       memo: `${preview.invoiceNumber}: ${line.memo}`, hasForm1099: 'false',
       dimensions: { location: { id: preview.entityId }, vendor: { id: preview.vendor.id } },
-      // HST is a manual GL 22000 debit, so don't have Intacct add tax again.
+      // The manual HST debit already accounts for the tax.
       taxEntries: [{ baseTaxAmount: '0', txnTaxAmount: '0', taxRate: 0, purchasingTaxDetail: { key: '69' } }],
     })),
   }
@@ -113,7 +115,7 @@ function createIntegration({ client, sage, repository, sourceKey, entityId: requ
       if (!/^[a-f0-9]{64}$/.test(input.previewHash || '')) throw error('Preview the draft before creating it.')
       const sageClient = api()
       const expected = await preview(id, input.cogsType, sageClient)
-      if (expected.hash !== input.previewHash) throw error('The invoice, vendor mapping, or Intacct entity changed. Review a fresh preview.', 409)
+      if (expected.hash !== input.previewHash) throw error('The invoice, vendor mapping, or Intacct draft details changed. Review a fresh preview.', 409)
       const filter = entryFilter(id)
       const claim = await db().claimEntry(filter, { invoiceNumber: expected.invoiceNumber, vendorId: expected.vendor.id,
         cogsType: expected.cogsType, previewHash: expected.hash, createdBy: actor })
