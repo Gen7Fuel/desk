@@ -10,8 +10,9 @@ import {
 } from '@testing-library/react'
 import { Bookworks } from '@/routes/_appbar/_sidebar/hub/intacct/bookworks'
 
-const { apiFetch } = vi.hoisted(() => ({ apiFetch: vi.fn() }))
+const { apiFetch, can } = vi.hoisted(() => ({ apiFetch: vi.fn(), can: vi.fn() }))
 vi.mock('@/lib/api', () => ({ apiFetch }))
+vi.mock('@/lib/permissions', () => ({ can }))
 vi.mock('@tanstack/react-router', () => ({
   createFileRoute: () => (config: unknown) => config,
 }))
@@ -55,6 +56,7 @@ const submit = (number = 'TEST-100') => {
 }
 beforeEach(() => {
   vi.resetAllMocks()
+  can.mockReturnValue(false)
   apiFetch.mockResolvedValue(respond(result()))
 })
 afterEach(cleanup)
@@ -172,4 +174,102 @@ it('keeps invoice information available when vendor names are missing', async ()
       '12000',
     ),
   ).toBeTruthy()
+})
+
+it('defaults to Test and keeps mappings, previews and requests scoped to the selected destination', async () => {
+  can.mockReturnValue(true)
+  const testVendor = { id: 'TEST-VENDOR', key: '11', name: 'Test vendor' }
+  const prodVendor = { id: 'PROD-VENDOR', key: '22', name: 'Production vendor' }
+  let finishSave: (response: ReturnType<typeof respond>) => void = () => {}
+  apiFetch.mockImplementation(async (path: string) => {
+    const url = new URL(path, 'http://desk.test')
+    const entityId = url.searchParams.get('entityId')
+    const test = entityId === 'T010'
+    const company = test ? 'Test company' : 'Gen7 LP'
+    const vendor = test ? testVendor : prodVendor
+    switch (url.pathname.split('/').at(-1)) {
+      case 'invoices':
+        return respond(result())
+      case 'intacct-context':
+        return respond({
+          entityId,
+          company,
+          entry: null,
+          mapping: test ? null : { vendorId: vendor.id, vendorName: vendor.name },
+        })
+      case 'vendors':
+        return respond({ vendors: [vendor], hasMore: false })
+      case 'vendor-mapping':
+        return new Promise((resolve) => {
+          finishSave = resolve
+        })
+      case 'draft-preview':
+        return respond({
+          hash: entityId + '-preview',
+          invoiceNumber: invoice.invoiceNumber,
+          entityId,
+          company,
+          vendor,
+          cogsType: 'fuel',
+          cogsAccount: '50200',
+          invoiceDate: '2026-10-20',
+          dueDate: '2026-10-28',
+          costCents: 12345,
+          hstCents: 0,
+          totalCents: 12345,
+        })
+      case 'intacct-draft':
+        return respond({ billKey: '9001', alreadyCreated: false, entityId, state: 'draft' })
+      default:
+        throw new Error('Unexpected API path')
+    }
+  })
+  render(<Bookworks />)
+  const destination = screen.getByLabelText<HTMLSelectElement>('Intacct destination')
+  expect(destination.value).toBe('T010')
+  submit()
+  fireEvent.click(await screen.findByRole('button', { name: /View invoice TEST-100/ }))
+  expect(await screen.findByText(/T010 · Test company · CAD/)).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('Intacct vendor name'), {
+    target: { value: 'Test vendor' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Find vendors' }))
+  expect(await screen.findByRole('option', { name: /TEST-VENDOR/ })).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('Intacct vendor'), {
+    target: { value: testVendor.id },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Save vendor mapping' }))
+  expect(destination.disabled).toBe(true)
+  fireEvent.change(destination, { target: { value: 'A210' } })
+  expect(destination.value).toBe('T010')
+  finishSave(respond({ vendorId: testVendor.id, vendorName: testVendor.name }))
+  await waitFor(() => expect(destination.disabled).toBe(false))
+  fireEvent.click(screen.getByRole('button', { name: 'Preview draft' }))
+  expect(await screen.findByLabelText('Draft preview')).toBeTruthy()
+
+  fireEvent.change(destination, { target: { value: 'A210' } })
+  expect(await screen.findByText(/A210 · Gen7 LP · CAD/)).toBeTruthy()
+  expect(screen.queryByLabelText('Draft preview')).toBeNull()
+  expect(screen.queryByRole('option', { name: /TEST-VENDOR/ })).toBeNull()
+  expect(screen.getByLabelText<HTMLInputElement>('Intacct vendor name').value).toBe('')
+  expect(screen.getByLabelText<HTMLSelectElement>('Intacct vendor').value).toBe(prodVendor.id)
+  fireEvent.click(screen.getByRole('button', { name: 'Preview draft' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Create draft in production Intacct' }))
+  expect(await screen.findByText(/Draft 9001 created in A210/)).toBeTruthy()
+
+  const requests = apiFetch.mock.calls.map(([path]) => new URL(path, 'http://desk.test'))
+  expect(requests.map((url) => [
+    url.pathname.split('/').at(-1),
+    url.searchParams.get('entityId'),
+  ])).toEqual([
+    ['invoices', null],
+    ['intacct-context', 'T010'],
+    ['vendors', 'T010'],
+    ['vendor-mapping', 'T010'],
+    ['draft-preview', 'T010'],
+    ['intacct-context', 'A210'],
+    ['draft-preview', 'A210'],
+    ['intacct-draft', 'A210'],
+  ])
+  expect(requests[2].searchParams.get('q')).toBe('Test vendor')
 })

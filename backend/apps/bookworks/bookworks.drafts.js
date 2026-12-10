@@ -1,6 +1,6 @@
 const crypto = require('node:crypto')
 const bookworks = require('./bookworks.service')
-const { configuredSage, ENTITY, COMPANY } = require('./bookworks.sage')
+const { configuredSage, resolveIntacctEntity } = require('./bookworks.sage')
 const error = (message, status = 400) => Object.assign(new Error(message), { status })
 const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
@@ -16,7 +16,7 @@ function calendarDate(value) {
   return date
 }
 
-function buildPreview(invoice, vendor, cogsType) {
+function buildPreview(invoice, vendor, cogsType, target = resolveIntacctEntity()) {
   if (invoice.posted !== true) throw error('Only posted Bookworks invoices can be sent to Intacct.')
   if (!['fuel', 'freight'].includes(cogsType)) throw error('Select Fuel or Freight.')
   if (!vendor?.id) throw error('Save an Intacct vendor mapping first.')
@@ -37,7 +37,7 @@ function buildPreview(invoice, vendor, cogsType) {
   const costCents = totalCents - hstCents
   if (hstCents < 0 || costCents <= 0) throw error('The HST or COGS amount is invalid. Review the invoice manually.')
   const preview = {
-    invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber, entityId: ENTITY, company: COMPANY, currency: 'CAD',
+    invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber, ...target, currency: 'CAD',
     vendor, cogsType, cogsAccount: cogsType === 'fuel' ? '50200' : '51050',
     invoiceDate: calendarDate(invoice.invoiceDate), postingDate: calendarDate(invoice.invoiceDate), dueDate: calendarDate(invoice.dueDate),
     costCents, hstCents, totalCents,
@@ -60,21 +60,23 @@ function buildBill(preview) {
     lines: lines.map(line => ({
       glAccount: { id: line.account }, txnAmount: (line.cents / 100).toFixed(2),
       memo: `${preview.invoiceNumber}: ${line.memo}`, hasForm1099: 'false',
-      dimensions: { location: { id: ENTITY }, vendor: { id: preview.vendor.id } },
+      dimensions: { location: { id: preview.entityId }, vendor: { id: preview.vendor.id } },
       // HST is a manual GL 22000 debit, so don't have Intacct add tax again.
       taxEntries: [{ baseTaxAmount: '0', txnTaxAmount: '0', taxRate: 0, purchasingTaxDetail: { key: '69' } }],
     })),
   }
 }
 
-function createIntegration({ client, sage, repository, sourceKey } = {}) {
+function createIntegration({ client, sage, repository, sourceKey, entityId: requestedEntity } = {}) {
+  const target = resolveIntacctEntity(requestedEntity)
+  const { entityId } = target
   const db = () => repository || require('./bookworks.model').repository
-  const api = () => sage || configuredSage()
-  const scope = () => ({ sourceKey: sourceKey || hash(new URL(process.env.BOOKWORKS_API_URL).href.replace(/\/$/, '')), entityId: ENTITY })
+  const api = () => sage || configuredSage(entityId)
+  const scope = () => ({ sourceKey: sourceKey || hash(new URL(process.env.BOOKWORKS_API_URL).href.replace(/\/$/, '')), entityId })
   const load = id => bookworks.loadInvoice(id, client)
   const mappingFilter = invoice => ({ ...scope(), vendorCode: invoice.vendorCode.trim().toUpperCase() })
   const entryFilter = id => ({ ...scope(), invoiceId: id })
-  function publicEntry(entry) { return entry ? { status: entry.status, billKey: entry.billKey || null, entityId: ENTITY } : null }
+  function publicEntry(entry) { return entry ? { status: entry.status, billKey: entry.billKey || null, entityId } : null }
   async function preview(id, cogsType, sageClient = api()) {
     const invoice = await load(id)
     if (invoice.posted !== true) throw error('Only posted Bookworks invoices can be sent to Intacct.')
@@ -83,7 +85,7 @@ function createIntegration({ client, sage, repository, sourceKey } = {}) {
     const mapping = await db().getMapping(mappingFilter(invoice))
     if (!mapping) throw error('Save an Intacct vendor mapping first.')
     const vendor = await sageClient.getVendor(mapping.vendorId)
-    return buildPreview(invoice, vendor, cogsType)
+    return buildPreview(invoice, vendor, cogsType, target)
   }
   return {
     async context(id) {
@@ -92,7 +94,7 @@ function createIntegration({ client, sage, repository, sourceKey } = {}) {
         invoice.vendorCode ? db().getMapping(mappingFilter(invoice)) : null,
         db().getEntry(entryFilter(id)),
       ])
-      return { entityId: ENTITY, company: COMPANY, mapping: mapping ? { vendorId: mapping.vendorId, vendorName: mapping.vendorName } : null, entry: publicEntry(entry) }
+      return { ...target, mapping: mapping ? { vendorId: mapping.vendorId, vendorName: mapping.vendorName } : null, entry: publicEntry(entry) }
     },
     async vendors(q) {
       if (typeof q !== 'string' || q.trim().length < 2 || q.trim().length > 100) throw error('Enter at least two characters of the Intacct vendor name.')
@@ -111,12 +113,12 @@ function createIntegration({ client, sage, repository, sourceKey } = {}) {
       if (!/^[a-f0-9]{64}$/.test(input.previewHash || '')) throw error('Preview the draft before creating it.')
       const sageClient = api()
       const expected = await preview(id, input.cogsType, sageClient)
-      if (expected.hash !== input.previewHash) throw error('The invoice or vendor mapping changed. Review a fresh preview.', 409)
+      if (expected.hash !== input.previewHash) throw error('The invoice, vendor mapping, or Intacct entity changed. Review a fresh preview.', 409)
       const filter = entryFilter(id)
       const claim = await db().claimEntry(filter, { invoiceNumber: expected.invoiceNumber, vendorId: expected.vendor.id,
         cogsType: expected.cogsType, previewHash: expected.hash, createdBy: actor })
       if (!claim.claimed) {
-        if (claim.entry?.status === 'created' && claim.entry.billKey) return { billKey: claim.entry.billKey, alreadyCreated: true, entityId: ENTITY, state: 'draft' }
+        if (claim.entry?.status === 'created' && claim.entry.billKey) return { billKey: claim.entry.billKey, alreadyCreated: true, entityId, state: 'draft' }
         throw error('A creation attempt is in progress or its result is uncertain. Check Intacct before retrying.', 409)
       }
       let sent = false, billKey
@@ -126,7 +128,7 @@ function createIntegration({ client, sage, repository, sourceKey } = {}) {
         sent = true
         billKey = await sageClient.createBill(buildBill(expected))
         await db().updateEntry(filter, { status: 'created', billKey })
-        return { billKey, alreadyCreated: false, entityId: ENTITY, state: 'draft' }
+        return { billKey, alreadyCreated: false, entityId, state: 'draft' }
       } catch (err) {
         const uncertain = sent && (!err.safeToRetry || billKey)
         await db().updateEntry(filter, { status: uncertain ? 'uncertain' : 'failed', ...(billKey ? { billKey } : {}) }).catch(() => {})

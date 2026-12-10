@@ -1,7 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import type { BookworksInvoice, BookworksSearch } from '@/lib/bookworks-api'
+import type {
+  BookworksEntityId,
+  BookworksInvoice,
+  BookworksSearch,
+} from '@/lib/bookworks-api'
 import { BookworksDraft } from '@/components/custom/BookworksDraft'
 import { can } from '@/lib/permissions'
 import { searchBookworksInvoices } from '@/lib/bookworks-api'
@@ -35,15 +39,19 @@ const status = (posted: boolean | null) =>
   posted === true ? 'Posted' : posted === false ? 'Not posted' : 'Unknown'
 
 export function Bookworks() {
+  const [entityId, setEntityId] = useState<BookworksEntityId>('T010')
+  const [writePending, setWritePending] = useState(false)
   const [invoiceNumber, setInvoiceNumber] = useState('')
   const [results, setResults] = useState<BookworksSearch | null>(null)
   const [selected, setSelected] = useState<BookworksInvoice | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const controller = useRef<AbortController | null>(null)
+  const canUpdate = can('hub.intacct', 'update')
   useEffect(() => () => controller.current?.abort(), [])
 
   async function search(number: string, offset = 0) {
+    if (writePending) return
     controller.current?.abort()
     const current = new AbortController()
     controller.current = current
@@ -74,12 +82,33 @@ export function Bookworks() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Bookworks</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Find an Accounts Payable invoice by its exact invoice number, then
-          select a result to view its details.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold">Bookworks</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Find an Accounts Payable invoice by its exact invoice number, then
+            select a result to view its details.
+          </p>
+        </div>
+        {canUpdate && (
+          <div className="space-y-2">
+            <Label htmlFor="bookworks-intacct-entity">Intacct destination</Label>
+            <select
+              id="bookworks-intacct-entity"
+              className="h-9 w-full rounded-md border bg-background px-3 text-sm disabled:opacity-50"
+              value={entityId}
+              disabled={writePending}
+              onChange={(event) => {
+                if (!writePending) {
+                  setEntityId(event.target.value === 'A210' ? 'A210' : 'T010')
+                }
+              }}
+            >
+              <option value="T010">Test (T010)</option>
+              <option value="A210">Production (A210 · Gen7 LP)</option>
+            </select>
+          </div>
+        )}
       </div>
       <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
         <div className="w-full space-y-2 sm:w-80">
@@ -92,7 +121,10 @@ export function Bookworks() {
             onChange={(event) => setInvoiceNumber(event.target.value)}
           />
         </div>
-        <Button type="submit" disabled={loading || !invoiceNumber.trim()}>
+        <Button
+          type="submit"
+          disabled={loading || writePending || !invoiceNumber.trim()}
+        >
           {loading ? 'Searching…' : 'Search invoices'}
         </Button>
       </form>
@@ -166,6 +198,7 @@ export function Bookworks() {
                             type="button"
                             variant="outline"
                             size="sm"
+                            disabled={writePending}
                             aria-label={`View invoice ${invoice.invoiceNumber} from ${invoice.vendorCode || 'unknown vendor'} (record ${invoice.id})`}
                             aria-pressed={selected?.id === invoice.id}
                             onClick={() => setSelected(invoice)}
@@ -184,7 +217,7 @@ export function Bookworks() {
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={loading || results.offset === 0}
+                    disabled={loading || writePending || results.offset === 0}
                   onClick={() =>
                     void search(
                       results.invoiceNumber,
@@ -200,7 +233,7 @@ export function Bookworks() {
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={loading || !results.hasMore}
+                    disabled={loading || writePending || !results.hasMore}
                   onClick={() =>
                     void search(
                       results.invoiceNumber,
@@ -215,8 +248,13 @@ export function Bookworks() {
           </section>
         )}
       </div>
-      {selected && can('hub.intacct', 'update') && (
-        <BookworksDraft key={selected.id} invoice={selected} />
+      {selected && canUpdate && (
+        <BookworksDraft
+          key={`${selected.id}-${entityId}`}
+          invoice={selected}
+          entityId={entityId}
+          onWritePendingChange={setWritePending}
+        />
       )}
       {selected && (
         <section

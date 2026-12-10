@@ -1,9 +1,9 @@
 const express = require('express')
 const { authenticate, requirePermission } = require('../../middleware/auth')
 const service = require('./bookworks.service')
+const { createIntegration } = require('./bookworks.drafts')
 
-function createRouter(client, draftIntegration) {
-  const integration = draftIntegration || require('./bookworks.drafts').createIntegration({ client })
+function createRouter(client, createDraftIntegration = createIntegration) {
   const router = express.Router()
   router.use(authenticate, requirePermission('hub.intacct', 'read'))
   router.get('/invoices', async (req, res) => {
@@ -21,7 +21,12 @@ function createRouter(client, draftIntegration) {
   const write = requirePermission('hub.intacct', 'update')
   const handle = fn => async (req, res) => {
     res.set('Cache-Control', 'no-store')
-    try { res.json(await fn(req)) }
+    try {
+      const query = req.query
+      const entityId = Object.keys(query).some(key => key.startsWith('entityId[')) ? null : query.entityId
+      const integration = createDraftIntegration({ client, entityId })
+      res.json(await fn(req, integration))
+    }
     catch (err) { res.status(err.status || 500).json({ message: err.status ? err.message : 'Bookworks Intacct request failed. Please retry.' }) }
   }
   const id = req => {
@@ -29,11 +34,11 @@ function createRouter(client, draftIntegration) {
     return Number(req.params.invoiceId)
   }
   const actor = req => String(req.user.email || req.user.userId || '')
-  router.get('/intacct/vendors', handle(req => integration.vendors(req.query.q)))
-  router.get('/invoices/:invoiceId/intacct-context', handle(req => integration.context(id(req))))
-  router.put('/invoices/:invoiceId/vendor-mapping', write, express.json({ limit: '16kb' }), handle(req => integration.saveMapping(id(req), req.body?.vendorId, actor(req))))
-  router.post('/invoices/:invoiceId/draft-preview', write, express.json({ limit: '16kb' }), handle(req => integration.preview(id(req), req.body?.cogsType)))
-  router.post('/invoices/:invoiceId/intacct-draft', write, express.json({ limit: '16kb' }), handle(req => integration.createDraft(id(req), { cogsType: req.body?.cogsType, previewHash: req.body?.previewHash }, actor(req))))
+  router.get('/intacct/vendors', handle((req, integration) => integration.vendors(req.query.q)))
+  router.get('/invoices/:invoiceId/intacct-context', handle((req, integration) => integration.context(id(req))))
+  router.put('/invoices/:invoiceId/vendor-mapping', write, express.json({ limit: '16kb' }), handle((req, integration) => integration.saveMapping(id(req), req.body?.vendorId, actor(req))))
+  router.post('/invoices/:invoiceId/draft-preview', write, express.json({ limit: '16kb' }), handle((req, integration) => integration.preview(id(req), req.body?.cogsType)))
+  router.post('/invoices/:invoiceId/intacct-draft', write, express.json({ limit: '16kb' }), handle((req, integration) => integration.createDraft(id(req), { cogsType: req.body?.cogsType, previewHash: req.body?.previewHash }, actor(req))))
   return router
 }
 

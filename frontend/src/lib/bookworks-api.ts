@@ -50,21 +50,22 @@ export async function searchBookworksInvoices(
 }
 
 export type IntacctVendor = { id: string; key: string; name: string }
+export type BookworksEntityId = 'T010' | 'A210'
 export type BookworksMapping = { vendorId: string; vendorName: string }
 export type BookworksContext = {
-  entityId: string
+  entityId: BookworksEntityId
   company: string
   mapping: BookworksMapping | null
   entry: {
     status: 'creating' | 'created' | 'failed' | 'uncertain'
     billKey: string | null
-    entityId: string
+    entityId: BookworksEntityId
   } | null
 }
 export type BookworksPreview = {
   invoiceId: number
   invoiceNumber: string
-  entityId: string
+  entityId: BookworksEntityId
   company: string
   currency: 'CAD'
   vendor: IntacctVendor
@@ -80,9 +81,12 @@ export type BookworksPreview = {
 }
 async function intacctRequest<T>(
   path: string,
+  entityId: BookworksEntityId,
   init: RequestInit = {},
+  filters: Record<string, string> = {},
 ): Promise<T> {
-  const response = await apiFetch('/api/bookworks' + path, init)
+  const query = new URLSearchParams({ ...filters, entityId })
+  const response = await apiFetch(`/api/bookworks${path}?${query}`, init)
   const body = await response.json().catch(() => null)
   if (!response.ok)
     throw new Error(
@@ -91,25 +95,33 @@ async function intacctRequest<T>(
   return body as T
 }
 export const bookworksIntacct = {
-  context: (id: number, signal?: AbortSignal) =>
-    intacctRequest<BookworksContext>('/invoices/' + id + '/intacct-context', {
-      signal,
-    }),
-  vendors: (q: string) =>
-    intacctRequest<{ vendors: Array<IntacctVendor>; hasMore: boolean }>(
-      '/intacct/vendors?' + new URLSearchParams({ q }),
+  context: (entityId: BookworksEntityId, id: number, signal?: AbortSignal) =>
+    intacctRequest<BookworksContext>(
+      '/invoices/' + id + '/intacct-context',
+      entityId,
+      { signal },
     ),
-  saveMapping: (id: number, vendorId: string) =>
-    intacctRequest<BookworksMapping>('/invoices/' + id + '/vendor-mapping', {
-      method: 'PUT',
-      body: JSON.stringify({ vendorId }),
-    }),
-  preview: (id: number, cogsType: 'fuel' | 'freight') =>
-    intacctRequest<BookworksPreview>('/invoices/' + id + '/draft-preview', {
-      method: 'POST',
-      body: JSON.stringify({ cogsType }),
-    }),
+  vendors: (entityId: BookworksEntityId, q: string) =>
+    intacctRequest<{ vendors: Array<IntacctVendor>; hasMore: boolean }>(
+      '/intacct/vendors',
+      entityId,
+      {},
+      { q },
+    ),
+  saveMapping: (entityId: BookworksEntityId, id: number, vendorId: string) =>
+    intacctRequest<BookworksMapping>(
+      '/invoices/' + id + '/vendor-mapping',
+      entityId,
+      { method: 'PUT', body: JSON.stringify({ vendorId }) },
+    ),
+  preview: (entityId: BookworksEntityId, id: number, cogsType: 'fuel' | 'freight') =>
+    intacctRequest<BookworksPreview>(
+      '/invoices/' + id + '/draft-preview',
+      entityId,
+      { method: 'POST', body: JSON.stringify({ cogsType }) },
+    ),
   createDraft: (
+    entityId: BookworksEntityId,
     id: number,
     cogsType: 'fuel' | 'freight',
     previewHash: string,
@@ -117,9 +129,9 @@ export const bookworksIntacct = {
     intacctRequest<{
       billKey: string
       alreadyCreated: boolean
-      entityId: string
+      entityId: BookworksEntityId
       state: 'draft'
-    }>('/invoices/' + id + '/intacct-draft', {
+    }>('/invoices/' + id + '/intacct-draft', entityId, {
       method: 'POST',
       body: JSON.stringify({ cogsType, previewHash }),
     }),
