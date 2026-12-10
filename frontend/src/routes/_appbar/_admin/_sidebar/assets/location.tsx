@@ -83,10 +83,10 @@ const LazyMap = lazy(async () => {
                     style={{
                       fontSize: '0.75rem',
                       padding: '2px 8px',
-                      border: '1px solid #d1d5db',
+                      border: '1px solid var(--input)',
                       borderRadius: 4,
                       cursor: 'pointer',
-                      background: '#f9fafb',
+                      background: 'var(--secondary)',
                     }}
                   >
                     Edit
