@@ -7,6 +7,7 @@ verified_live:
   - GET vendors accepts a codes array in a JSON request body.
   - AES-256-CBC uses UTF-8 private-key bytes truncated or zero-padded to 32 bytes, with the first 16 as IV and PKCS7 padding.
   - No-match responses can be HTTP 200 with JSON null.
+  - A read-only Intacct vendor query with one filter succeeded when filterExpression was omitted and returned HTTP 400 when it was set to '1'.
 assumptions:
   - Invoice-number lookup is exact; different vendors may share an invoice number.
   - A full 25-row page may have another page; users can encounter an empty final page.
@@ -22,9 +23,10 @@ limitations:
 draft_coverage:
   - Active vendor mapping and saved selections scoped to source server and A210.
   - Synthetic Intacct requires A210 in the entity header and bill line location, and accepts draft bills only.
+  - The synthetic Intacct query rejects filterExpression on a single filter. The draft test checks that the two-filter duplicate bill lookup still combines its filters with AND.
   - Posted-only, cent-balanced CAD drafts; Fuel 50200 or Freight 51050, HST 22000, automatic AP credit.
   - Source and mapping are revalidated against a preview hash before sending.
   - HTTP simulations cover duplicate bills, concurrent creation, stale previews, validation rejections, timeout ambiguity, and reference persistence failure.
   - Financial writes only reach the synthetic Intacct handler; no live AP bill is created by tests.
   - MongoDB unique-index behavior is implemented but not exercised against a live database by these tests.
-  - Live A210 vendor access, GL account availability, and tax solution/detail keys are unverified.
+  - The read-only A210 query check does not establish vendor availability, GL account availability, or tax solution/detail compatibility for a live draft.

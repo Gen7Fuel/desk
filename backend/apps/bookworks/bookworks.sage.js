@@ -38,7 +38,8 @@ function createSageClient({ baseUrl = BASE, clientId, clientSecret, username = '
   }
   async function query(object, fields, filters, size = 25) {
     const data = await send('services/core/query', {
-      object, fields, filters, filterExpression: filters.map((_, i) => i + 1).join(' and '),
+      object, fields, filters,
+      ...(filters.length > 1 && { filterExpression: filters.map((_, i) => i + 1).join(' and ') }),
       filterParameters: { caseSensitiveComparison: false, includePrivate: true }, orderBy: [{ key: 'asc' }], start: 1, size,
     }, await token())
     if (!Array.isArray(data['ia::result'])) throw error('Intacct returned an unexpected query response.')

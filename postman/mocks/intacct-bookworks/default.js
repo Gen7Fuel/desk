@@ -15,6 +15,8 @@ function createHandler(state = {}) {
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { return send(400, {}) }
       state.requests?.push({ path, body, entity: req.headers['x-ia-api-param-entity'] })
       if (path === '/services/core/query') {
+        if (!Array.isArray(body?.filters)) return send(400, {})
+        if (body.filters.length === 1 && Object.hasOwn(body, 'filterExpression')) return send(400, {})
         if (body.object === 'accounts-payable/vendor') {
           const id = body.filters.find(filter => filter.$eq?.id)?.$eq.id
           const rows = id && id !== 'V001' ? [] : [{ key: '11', id: 'V001', name: 'Example Company Ltd', status: state.mode === 'inactive' ? 'inactive' : 'active' }]
