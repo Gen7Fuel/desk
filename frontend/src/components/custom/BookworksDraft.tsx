@@ -192,6 +192,9 @@ export function BookworksDraft({
       if (data.entityId !== entityId) {
         throw new Error(`Desk returned a preview for a different Intacct entity. Retry the preview for ${entityId}.`)
       }
+      if (data.hstCents > 0 && !data.hstAccount) {
+        throw new Error('The preview is missing the Intacct HST account. Refresh Desk and generate a new preview.')
+      }
       if (mounted.current) setPreview(data)
     } catch (err) {
       if (mounted.current) setError(message(err))
@@ -459,7 +462,7 @@ export function BookworksDraft({
                 <TableCell />
               </TableRow>
               <TableRow>
-                <TableCell>HST — 22000</TableCell>
+                <TableCell>{preview.hstAccount ? `HST — ${preview.hstAccount}` : 'HST'}</TableCell>
                 <TableCell className="text-right">
                   {money(preview.hstCents)}
                 </TableCell>

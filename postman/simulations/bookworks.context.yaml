@@ -24,7 +24,7 @@ draft_coverage:
   - The Desk routes default to T010 and only accept T010 or A210 explicitly. Active vendor mappings and invoice reservations are scoped to the source server and selected entity.
   - Synthetic Intacct exposes a shared vendor to both entities and isolates the bill records by entity. It requires the bill line location to match the entity header and accepts draft bills only.
   - The synthetic Intacct query rejects filterExpression on a single filter. The draft test checks that the two-filter duplicate bill lookup still combines its filters with AND.
-  - Posted-only, cent-balanced CAD drafts; Fuel 50200 or Freight 51050, HST 22000, automatic AP credit.
+  - Posted-only, cent-balanced CAD drafts with Fuel 50200 or Freight 51050, HST sourced from BookWorks 22000 and debited to Intacct 20302, and automatic AP credit.
   - Source and mapping are revalidated against an entity-bound preview hash before sending. Tests reject a preview copied across entities and exercise independent drafts of one invoice in both entities.
   - HTTP simulations cover duplicate bills, concurrent creation, stale previews, validation rejections, timeout ambiguity, and reference persistence failure.
   - Financial writes only reach the synthetic Intacct handler; no live AP bill is created by tests.
