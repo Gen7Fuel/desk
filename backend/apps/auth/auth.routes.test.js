@@ -1,5 +1,6 @@
 const request = require('supertest')
 const express = require('express')
+const jwt = require('jsonwebtoken')
 const User = require('../users/user.model')
 const Role = require('../roles/role.model')
 
@@ -36,6 +37,8 @@ describe('POST /api/auth/login', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: 'x@x.com', password: 'bad' }),
+        redirect: 'error',
+        signal: expect.any(AbortSignal),
       },
     )
     expect(res.status).toBe(401)
@@ -131,4 +134,34 @@ describe('POST /api/auth/login', () => {
     expect(res.status).toBe(200)
     expect(res.body).toHaveProperty('token')
   })
+
+  it.each([
+    ['65f000000000000000000001', 200],
+    ['65f000000000000000000002', 403],
+  ])('requires the Hub subject to match a linked Desk user (%s)', async (id, status) => {
+    const externalToken = jwt.sign({ id }, 'synthetic-hub-secret')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => JSON.stringify({ token: externalToken }),
+    }))
+    vi.spyOn(User, 'findOneAndUpdate').mockResolvedValue({
+      _id: 'desk-user',
+      email: 'linked@example.invalid',
+      role: null,
+      ssoIdentity: {
+        issuer: 'https://app.gen7fuel.com/login-auth/sso',
+        subject: '65f000000000000000000001',
+      },
+    })
+    const result = await request(makeApp()).post('/api/auth/login').send({
+      email: 'linked@example.invalid', password: 'synthetic-password',
+    })
+    expect(result.status).toBe(status)
+    expect(Boolean(result.body.token)).toBe(status === 200)
+  })
+})
+
+it('does not expose the administrator bootstrap over HTTP', async () => {
+  const response = await request(makeApp()).post('/api/seed').send({ email: 'staff@example.invalid' })
+  expect(response.status).toBe(404)
 })

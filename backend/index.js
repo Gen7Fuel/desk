@@ -5,6 +5,7 @@ const { BlobServiceClient } = require('@azure/storage-blob')
 const { connectToMongo } = require('./config/db')
 const cipherRoutes = require('./apps/cipher/cipher.routes')
 const authRoutes = require('./apps/auth/auth.routes')
+const { getDeskJwtSecret } = require('./apps/auth/desk-session')
 const subscriptionsRoutes = require('./apps/subscriptions/subscription.routes')
 const categoryRoutes = require('./apps/subscriptions/category.routes')
 const credentialCategoryRoutes = require('./apps/credentials/credentialCategory.routes')
@@ -32,6 +33,7 @@ const projectRoutes = require('./apps/projects/projects.routes')
 
 const app = express()
 const port = 5000
+getDeskJwtSecret()
 app.set('trust proxy', 1) // Express is behind Caddy reverse proxy
 app.use(express.json({ limit: '50mb' }))
 
@@ -39,11 +41,11 @@ const apiRouter = express.Router()
 const authLimiter = rateLimit({
   windowMs: 60 * 1000, // 1 minute
   max: 10, // limit each IP to 10 requests per minute
+  skip: req => req.method === 'GET' && req.path === '/sso/status',
   message: 'Too many requests, please try again later.'
 })
 
 apiRouter.use('/auth', authLimiter)
-apiRouter.use('/seed', authLimiter)
 apiRouter.use(authRoutes)
 apiRouter.use(cipherRoutes)
 apiRouter.use(categoryRoutes)
