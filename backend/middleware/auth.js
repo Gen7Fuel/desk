@@ -1,7 +1,7 @@
 const jwt = require('jsonwebtoken')
 const { checkPermission } = require('../lib/permissions')
 
-const JWT_SECRET = process.env.JWT_SECRET || 'desk-dev-secret'
+const { getDeskJwtSecret } = require('../apps/auth/desk-session')
 
 /**
  * Middleware: verify the JWT and attach decoded payload to req.user
@@ -14,7 +14,7 @@ function authenticate(req, res, next) {
 
   try {
     const token = header.split(' ')[1]
-    req.user = jwt.verify(token, JWT_SECRET)
+    req.user = jwt.verify(token, getDeskJwtSecret(), { algorithms: ['HS256'] })
     next()
   } catch {
     return res.status(401).json({ message: 'Invalid or expired token.' })

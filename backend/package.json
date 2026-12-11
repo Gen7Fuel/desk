@@ -37,6 +37,7 @@
     "mongoose": "^9.12.2",
     "mssql": "^12.5.0",
     "multer": "^2.5.0",
+    "openid-client": "^6.9.1",
     "tar-stream": "^3.2.0",
     "xlsx": "^0.18.5"
   },

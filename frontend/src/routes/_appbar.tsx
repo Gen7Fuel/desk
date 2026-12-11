@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { getTokenPayload } from '@/lib/permissions'
+import { disconnectHubSupportSocket } from '@/lib/hubSocket'
 import { usePermissions } from '@/hooks/usePermissions'
 import {
   Tooltip,
@@ -38,11 +39,10 @@ export const Route = createFileRoute('/_appbar')({
     if (typeof window === 'undefined') return
     const token = localStorage.getItem('token')
     if (!token) throw redirect({ to: '/login' })
-    // If the token exists but has no permissions field it was issued before the
-    // permission system was added — force a fresh login.
     const payload = getTokenPayload()
-    if (!payload?.permissions) {
+    if (!payload?.permissions || (payload.exp && payload.exp <= Date.now() / 1000)) {
       localStorage.removeItem('token')
+      disconnectHubSupportSocket()
       throw redirect({ to: '/login' })
     }
   },
@@ -51,6 +51,7 @@ export const Route = createFileRoute('/_appbar')({
 
 function RouteComponent() {
   const navigate = useNavigate()
+  const location = useLocation()
   const matchRoute = useMatchRoute()
   const { can } = usePermissions()
   const {
@@ -66,20 +67,31 @@ function RouteComponent() {
 
   const handleLogout = () => {
     localStorage.removeItem('token')
+    disconnectHubSupportSocket()
     navigate({ to: '/login' })
   }
 
   useEffect(() => {
-    if (!localStorage.getItem('token')) {
-      navigate({ to: '/login' })
+    const token = localStorage.getItem('token')
+    const expiresAt = getTokenPayload()?.exp
+    if (!token || !expiresAt) return
+
+    const timer = window.setTimeout(() => {
+      if (localStorage.getItem('token') === token) {
+        localStorage.removeItem('token')
+        disconnectHubSupportSocket()
+        void navigate({ to: '/login', replace: true })
+      }
+    }, Math.max(0, expiresAt * 1000 - Date.now()))
+    return () => {
+      window.clearTimeout(timer)
     }
-  }, [])
+  }, [navigate])
 
   if (typeof window !== 'undefined' && !localStorage.getItem('token')) {
     return null
   }
 
-  const location = useLocation()
   const adminSections = [
     'personnel',
     'access',
