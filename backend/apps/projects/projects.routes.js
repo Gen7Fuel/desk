@@ -4,7 +4,7 @@ const mongoose = require('mongoose')
 const Project = require('./project.model')
 const Task = require('./task.model')
 const ProjectTemplate = require('./project-template.model')
-const { authenticate } = require('../../middleware/auth')
+const { authenticate, requirePermission } = require('../../middleware/auth')
 
 // Seed default template on first load
 async function seedDefaultTemplate() {
@@ -31,7 +31,7 @@ seedDefaultTemplate().catch(console.error)
 
 // ── Templates ────────────────────────────────────────────────────────────────
 
-router.get('/projects/templates', authenticate, async (req, res) => {
+router.get('/projects/templates', authenticate, requirePermission('projects', 'read'), async (req, res) => {
   try {
     const templates = await ProjectTemplate.find().select('name description').sort({ name: 1 })
     res.json({ templates })
@@ -40,7 +40,7 @@ router.get('/projects/templates', authenticate, async (req, res) => {
   }
 })
 
-router.get('/projects/templates/:id', authenticate, async (req, res) => {
+router.get('/projects/templates/:id', authenticate, requirePermission('projects', 'read'), async (req, res) => {
   try {
     const template = await ProjectTemplate.findById(req.params.id)
     if (!template) return res.status(404).json({ error: 'Not found' })
@@ -52,7 +52,7 @@ router.get('/projects/templates/:id', authenticate, async (req, res) => {
 
 // ── Projects ─────────────────────────────────────────────────────────────────
 
-router.get('/projects', authenticate, async (req, res) => {
+router.get('/projects', authenticate, requirePermission('projects', 'read'), async (req, res) => {
   try {
     const projects = await Project.find()
       .populate('createdBy', 'firstName lastName')
@@ -63,7 +63,7 @@ router.get('/projects', authenticate, async (req, res) => {
   }
 })
 
-router.post('/projects', authenticate, async (req, res) => {
+router.post('/projects', authenticate, requirePermission('projects', 'create'), async (req, res) => {
   try {
     const { name, site, description, status, startDate, templateId } = req.body
     if (!name || !startDate) return res.status(400).json({ error: 'name and startDate are required' })
@@ -105,7 +105,7 @@ router.post('/projects', authenticate, async (req, res) => {
   }
 })
 
-router.get('/projects/:id', authenticate, async (req, res) => {
+router.get('/projects/:id', authenticate, requirePermission('projects', 'read'), async (req, res) => {
   try {
     const project = await Project.findById(req.params.id).populate('createdBy', 'firstName lastName')
     if (!project) return res.status(404).json({ error: 'Not found' })
@@ -118,7 +118,7 @@ router.get('/projects/:id', authenticate, async (req, res) => {
   }
 })
 
-router.put('/projects/:id', authenticate, async (req, res) => {
+router.put('/projects/:id', authenticate, requirePermission('projects', 'update'), async (req, res) => {
   try {
     const { name, site, description, status, startDate } = req.body
     const project = await Project.findByIdAndUpdate(
@@ -133,7 +133,7 @@ router.put('/projects/:id', authenticate, async (req, res) => {
   }
 })
 
-router.delete('/projects/:id', authenticate, async (req, res) => {
+router.delete('/projects/:id', authenticate, requirePermission('projects', 'delete'), async (req, res) => {
   try {
     const project = await Project.findByIdAndDelete(req.params.id)
     if (!project) return res.status(404).json({ error: 'Not found' })
@@ -146,7 +146,7 @@ router.delete('/projects/:id', authenticate, async (req, res) => {
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────
 
-router.get('/projects/:id/tasks', authenticate, async (req, res) => {
+router.get('/projects/:id/tasks', authenticate, requirePermission('projects', 'read'), async (req, res) => {
   try {
     const tasks = await Task.find({ projectId: req.params.id })
       .populate('assignee', 'firstName lastName')
@@ -157,7 +157,7 @@ router.get('/projects/:id/tasks', authenticate, async (req, res) => {
   }
 })
 
-router.post('/projects/:id/tasks', authenticate, async (req, res) => {
+router.post('/projects/:id/tasks', authenticate, requirePermission('projects', 'create'), async (req, res) => {
   try {
     const { name, startDate, endDate, progress, assignee, dependencies, order, status, notes } = req.body
     if (!name || !startDate || !endDate) {
@@ -182,7 +182,7 @@ router.post('/projects/:id/tasks', authenticate, async (req, res) => {
   }
 })
 
-router.put('/projects/:id/tasks/:taskId', authenticate, async (req, res) => {
+router.put('/projects/:id/tasks/:taskId', authenticate, requirePermission('projects', 'update'), async (req, res) => {
   try {
     const { name, startDate, endDate, progress, assignee, dependencies, order, status, notes } = req.body
     const task = await Task.findOneAndUpdate(
@@ -197,7 +197,7 @@ router.put('/projects/:id/tasks/:taskId', authenticate, async (req, res) => {
   }
 })
 
-router.delete('/projects/:id/tasks/:taskId', authenticate, async (req, res) => {
+router.delete('/projects/:id/tasks/:taskId', authenticate, requirePermission('projects', 'delete'), async (req, res) => {
   try {
     const task = await Task.findOneAndDelete({ _id: req.params.taskId, projectId: req.params.id })
     if (!task) return res.status(404).json({ error: 'Not found' })

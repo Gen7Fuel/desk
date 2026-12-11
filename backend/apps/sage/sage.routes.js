@@ -1,6 +1,14 @@
 const express = require('express')
 const router = express.Router()
-const { authenticate } = require('../../middleware/auth')
+
+// Each route is open to the permissions of the pages that call it.
+const INVOICING_VIEW = ['fuel.fuelInvoicing', 'read']
+const INVOICING_SUBMIT = ['fuel.fuelInvoicing', 'create']
+const CASH = ['hub.cashManagement', 'read']
+const INTACCT = ['hub.intacct', 'read']
+const PAYABLES = ['hub.payables', 'read']
+const allow = (...rules) => [authenticate, requireAnyPermission(...rules)]
+const { authenticate, requireAnyPermission } = require('../../middleware/auth')
 
 const SAGE_BASE = 'https://api.intacct.com/ia/api/v1/' // Sage Intacct REST API v1
 const LOCATION_ID = 'A210'
@@ -10,7 +18,7 @@ const LOCATION_ID = 'A210'
  * Obtains an access token using the client_credentials grant.
  * No browser redirect or callback — returns { access_token } directly.
  */
-router.post('/connect', authenticate, async (req, res) => {
+router.post('/connect', allow(INVOICING_VIEW, CASH, INTACCT, PAYABLES), async (req, res) => {
   try {
     const clientId = process.env.SAGE_CLIENT_ID
     const clientSecret = process.env.SAGE_CLIENT_SECRET
@@ -64,7 +72,7 @@ router.post('/connect', authenticate, async (req, res) => {
  * Proxies a create-attachment request to the Sage Intacct API.
  * Expects the Sage access token in the X-Sage-Token request header.
  */
-router.post('/attachment', authenticate, async (req, res) => {
+router.post('/attachment', allow(INVOICING_SUBMIT, PAYABLES), async (req, res) => {
   try {
     const sageToken = req.headers['x-sage-token'] || req.body.sageToken
     if (!sageToken) {
@@ -104,7 +112,7 @@ router.post('/attachment', authenticate, async (req, res) => {
  * Expects the Sage access token in the X-Sage-Token request header.
  * Optionally reads X-Sage-Entity for the entity ID; falls back to LOCATION_ID.
  */
-router.post('/bill', authenticate, async (req, res) => {
+router.post('/bill', allow(INVOICING_SUBMIT, INTACCT, PAYABLES), async (req, res) => {
   try {
     const sageToken = req.headers['x-sage-token'] || req.body.sageToken
     if (!sageToken) {
@@ -150,7 +158,7 @@ router.post('/bill', authenticate, async (req, res) => {
  * Expects the Sage access token in the X-Sage-Token request header.
  * Optionally reads X-Sage-Entity for the entity ID; falls back to LOCATION_ID.
  */
-router.get('/bill-lookup', authenticate, async (req, res) => {
+router.get('/bill-lookup', allow(PAYABLES), async (req, res) => {
   try {
     const sageToken = req.headers['x-sage-token']
     if (!sageToken) {
@@ -224,7 +232,7 @@ router.get('/bill-lookup', authenticate, async (req, res) => {
  * Expects the Sage access token in the X-Sage-Token request header.
  * Optionally reads X-Sage-Entity for the entity ID; falls back to LOCATION_ID.
  */
-router.post('/invoice', authenticate, async (req, res) => {
+router.post('/invoice', allow(INVOICING_SUBMIT, INTACCT), async (req, res) => {
   try {
     const sageToken = req.headers['x-sage-token'] || req.body.sageToken
     if (!sageToken) {
@@ -267,7 +275,7 @@ router.post('/invoice', authenticate, async (req, res) => {
  * Expects the Sage access token in the X-Sage-Token request header.
  * Optionally reads X-Sage-Entity for the entity ID; falls back to LOCATION_ID.
  */
-router.post('/journal-entry', authenticate, async (req, res) => {
+router.post('/journal-entry', allow(INTACCT), async (req, res) => {
   try {
     const sageToken = req.headers['x-sage-token']
     if (!sageToken) {
@@ -310,7 +318,7 @@ router.post('/journal-entry', authenticate, async (req, res) => {
  * Expects the Sage access token in the X-Sage-Token request header.
  * Optionally reads X-Sage-Entity for the entity ID; falls back to LOCATION_ID.
  */
-router.get('/ap-vendors', authenticate, async (req, res) => {
+router.get('/ap-vendors', allow(PAYABLES), async (req, res) => {
   try {
     const sageToken = req.headers['x-sage-token']
     if (!sageToken) {
@@ -365,7 +373,7 @@ router.get('/ap-vendors', authenticate, async (req, res) => {
  * Proxies a get-entity request to the Sage Intacct company-config API.
  * Expects the Sage access token in the X-Sage-Token request header.
  */
-router.get('/entity/:key', authenticate, async (req, res) => {
+router.get('/entity/:key', allow(CASH, INTACCT, PAYABLES), async (req, res) => {
   try {
     const sageToken = req.headers['x-sage-token']
     if (!sageToken) {
@@ -402,7 +410,7 @@ router.get('/entity/:key', authenticate, async (req, res) => {
  * Proxies a get-department request to the Sage Intacct company-config API.
  * Expects the Sage access token in the X-Sage-Token request header.
  */
-router.get('/department/:key', authenticate, async (req, res) => {
+router.get('/department/:key', allow(CASH, INTACCT, PAYABLES), async (req, res) => {
   try {
     const sageToken = req.headers['x-sage-token']
     if (!sageToken) {
@@ -438,7 +446,7 @@ router.get('/department/:key', authenticate, async (req, res) => {
  * GET /sage/other-receipt/:key
  * Fetches a single other-receipt by key from the Sage Intacct cash-management API.
  */
-router.get('/other-receipt/:key', authenticate, async (req, res) => {
+router.get('/other-receipt/:key', allow(CASH), async (req, res) => {
   try {
     const sageToken = req.headers['x-sage-token']
     if (!sageToken) {
@@ -475,7 +483,7 @@ router.get('/other-receipt/:key', authenticate, async (req, res) => {
  * Lists other-receipts from the Sage Intacct cash-management API for an entity.
  * Passes through any query parameters (fields, start, size, etc.).
  */
-router.get('/other-receipts', authenticate, async (req, res) => {
+router.get('/other-receipts', allow(CASH), async (req, res) => {
   try {
     const sageToken = req.headers['x-sage-token']
     if (!sageToken) {
@@ -524,7 +532,7 @@ router.get('/other-receipts', authenticate, async (req, res) => {
  * same as the DEPOSITSTATE enum issue. So only deposit.key === null is sent
  * to Sage; startDate/endDate (YYYY-MM-DD) are applied locally afterward.
  */
-router.get('/deposit-lines', authenticate, async (req, res) => {
+router.get('/deposit-lines', allow(CASH), async (req, res) => {
   try {
     const sageToken = req.headers['x-sage-token']
     if (!sageToken) {
@@ -590,7 +598,7 @@ router.get('/deposit-lines', authenticate, async (req, res) => {
  * Expects the Sage access token in the X-Sage-Token request header.
  * Optionally reads X-Sage-Entity for the entity ID; falls back to LOCATION_ID.
  */
-router.post('/deposit', authenticate, async (req, res) => {
+router.post('/deposit', allow(CASH), async (req, res) => {
   try {
     const sageToken = req.headers['x-sage-token']
     if (!sageToken) {
@@ -632,7 +640,7 @@ router.post('/deposit', authenticate, async (req, res) => {
  * Expects the Sage access token in the X-Sage-Token request header.
  * Optionally reads X-Sage-Entity for the entity ID; falls back to LOCATION_ID.
  */
-router.post('/other-receipt', authenticate, async (req, res) => {
+router.post('/other-receipt', allow(CASH), async (req, res) => {
   try {
     const sageToken = req.headers['x-sage-token']
     if (!sageToken) {
@@ -676,7 +684,7 @@ router.post('/other-receipt', authenticate, async (req, res) => {
  * Expects the Sage access token in the X-Sage-Token request header.
  * Optionally reads X-Sage-Entity for the entity ID; falls back to LOCATION_ID.
  */
-router.get('/customers', authenticate, async (req, res) => {
+router.get('/customers', allow(INTACCT), async (req, res) => {
   try {
     const sageToken = req.headers['x-sage-token']
     if (!sageToken) {
@@ -726,7 +734,7 @@ router.get('/customers', authenticate, async (req, res) => {
  * Expects the Sage access token in the X-Sage-Token request header.
  * Optionally reads X-Sage-Entity for the entity ID; falls back to LOCATION_ID.
  */
-router.get('/vendors', authenticate, async (req, res) => {
+router.get('/vendors', allow(INTACCT), async (req, res) => {
   try {
     const sageToken = req.headers['x-sage-token']
     if (!sageToken) {

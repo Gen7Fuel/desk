@@ -40,7 +40,8 @@ app.use(express.json({ limit: '50mb' }))
 const apiRouter = express.Router()
 const authLimiter = rateLimit({
   windowMs: 60 * 1000, // 1 minute
-  max: 10, // limit each IP to 10 requests per minute
+  // One sign-in takes three requests, and the proxy in front can make staff share an address.
+  max: 120, // per address per minute
   skip: req => req.method === 'GET' && req.path === '/sso/status',
   message: 'Too many requests, please try again later.'
 })
