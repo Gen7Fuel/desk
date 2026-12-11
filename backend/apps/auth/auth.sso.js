@@ -49,6 +49,15 @@ function getSsoConfig(env = process.env) {
   }
 }
 
+// Reasons are fixed strings and library error codes, never tokens, cookies or identities.
+function logRejection(step, reason) {
+  console.warn(`[auth/sso] ${step} rejected: ${reason}`)
+}
+
+function errorCode(error) {
+  return [error?.name, error?.code, error?.error].filter(Boolean).join(' ') || 'unknown error'
+}
+
 function makeOpenIdClient(settings) {
   let initialization
   return async () => {
@@ -150,6 +159,7 @@ function createSsoRouter({ settings = getSsoConfig(), getOpenIdClient } = {}) {
     if (queryIndex !== -1) url.search = req.originalUrl.slice(queryIndex)
     const state = url.searchParams.get('state')
     if (!value || !state || url.searchParams.getAll('state').length !== 1) {
+      logRejection('callback', value ? 'state parameter missing or repeated' : 'attempt cookie missing')
       return res.redirect(303, failedLogin)
     }
 
@@ -159,7 +169,10 @@ function createSsoRouter({ settings = getSsoConfig(), getOpenIdClient } = {}) {
         expiresAt: { $gt: new Date() },
         state,
       })
-      if (!attempt) return res.redirect(303, failedLogin)
+      if (!attempt) {
+        logRejection('callback', 'attempt expired, already used or from another sign-in')
+        return res.redirect(303, failedLogin)
+      }
       res.clearCookie(attemptCookie, cookieOptions)
 
       const { oidc, config } = await openIdClient()
@@ -170,11 +183,15 @@ function createSsoRouter({ settings = getSsoConfig(), getOpenIdClient } = {}) {
       })
       const subject = tokens.claims()?.sub
       if (typeof subject !== 'string' || !/^[a-f0-9]{24}$/.test(subject)) {
+        logRejection('callback', 'identity token has no usable subject')
         return res.redirect(303, failedLogin)
       }
 
       const user = await User.findOne(linkedIdentity(settings.issuer, subject))
-      if (!user) return res.redirect(303, failedLogin)
+      if (!user) {
+        logRejection('callback', 'no Desk account is linked to this Hub account')
+        return res.redirect(303, failedLogin)
+      }
       const profile = await oidc.fetchUserInfo(config, tokens.access_token, subject)
       const externalToken = profile.hub_access_token
       readHubTokenExpiry(externalToken, subject)
@@ -186,8 +203,8 @@ function createSsoRouter({ settings = getSsoConfig(), getOpenIdClient } = {}) {
         externalToken,
       })
       return res.redirect(303, '/login?sso=complete')
-    } catch {
-      console.error('[auth/sso] could not complete the provider callback')
+    } catch (error) {
+      console.error('[auth/sso] could not complete the provider callback:', errorCode(error))
       return res.redirect(303, failedLogin)
     }
   })
@@ -195,6 +212,7 @@ function createSsoRouter({ settings = getSsoConfig(), getOpenIdClient } = {}) {
   router.post('/complete', async (req, res) => {
     const value = readCookie(req, handoffCookie)
     if (!value || req.get('origin') !== settings.redirectUri.origin) {
+      logRejection('completion', value ? 'unexpected request origin' : 'handoff cookie missing')
       return res.status(401).json(unavailable)
     }
     res.clearCookie(handoffCookie, cookieOptions)
@@ -205,12 +223,18 @@ function createSsoRouter({ settings = getSsoConfig(), getOpenIdClient } = {}) {
         userId: { $exists: true },
         issuer: settings.issuer,
       })
-      if (!handoff) return res.status(401).json(unavailable)
+      if (!handoff) {
+        logRejection('completion', 'handoff expired or already used')
+        return res.status(401).json(unavailable)
+      }
       const user = await User.findOne({
         _id: handoff.userId,
         ...linkedIdentity(handoff.issuer, handoff.subject),
       })
-      if (!user) return res.status(401).json(unavailable)
+      if (!user) {
+        logRejection('completion', 'the account link no longer matches')
+        return res.status(401).json(unavailable)
+      }
 
       const expiresAt = readHubTokenExpiry(handoff.externalToken, handoff.subject)
       const token = await issueDeskToken(user, handoff.externalToken, {
@@ -218,8 +242,8 @@ function createSsoRouter({ settings = getSsoConfig(), getOpenIdClient } = {}) {
         secret: settings.signingSecret,
       })
       return res.json({ token })
-    } catch {
-      console.error('[auth/sso] could not issue the Desk session')
+    } catch (error) {
+      console.error('[auth/sso] could not issue the Desk session:', errorCode(error))
       return res.status(401).json(unavailable)
     }
   })
