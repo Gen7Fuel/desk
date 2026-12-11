@@ -12,17 +12,27 @@ const subject = '65f000000000000000000001'
 const signingSecret = 'synthetic-desk-signing-key'
 const root = '/api/auth/sso'
 
-function makeFixture({ linked = true } = {}) {
+function makeFixture({ linked = true, invited = false, role = 'pilot' } = {}) {
   const externalToken = jwt.sign({ id: subject }, 'synthetic-hub-secret', { expiresIn: 300 })
   const localUser = {
     _id: 'desk-user',
     email: 'desk-user@example.invalid',
-    role: 'pilot',
+    role,
     toObject: () => ({ permissionOverrides: { settings: { users: { read: false } } } }),
   }
-  vi.spyOn(User, 'findOne').mockImplementation(async query =>
-    linked && query['ssoIdentity.issuer'] === issuer && query['ssoIdentity.subject'] === subject &&
-    (!query._id || query._id === localUser._id) ? localUser : null)
+  const isLinkedQuery = query =>
+    query['ssoIdentity.issuer'] === issuer && query['ssoIdentity.subject'] === subject &&
+    (!query._id || query._id === localUser._id)
+  let bound = linked
+  vi.spyOn(User, 'findOne').mockImplementation(async query => {
+    if (query.email) return invited && !bound && query.email === localUser.email ? localUser : null
+    return bound && isLinkedQuery(query) ? localUser : null
+  })
+  const link = vi.spyOn(User, 'findOneAndUpdate').mockImplementation(async () => {
+    bound = true
+    return localUser
+  })
+  vi.spyOn(Role, 'exists').mockImplementation(async ({ name }) => name === 'pilot')
   vi.spyOn(Role, 'findOne').mockResolvedValue({
     toObject: () => ({ permissions: { settings: { users: { read: true, update: true } } } }),
   })
@@ -46,14 +56,16 @@ function makeFixture({ linked = true } = {}) {
     authorizationCodeGrant: vi.fn(async () => ({
       claims: () => ({ sub: subject }), access_token: 'synthetic-oidc-access-token',
     })),
-    fetchUserInfo: vi.fn(async () => ({ sub: subject, hub_access_token: externalToken })),
+    fetchUserInfo: vi.fn(async () => ({
+      sub: subject, email: 'Desk-User@example.invalid', hub_access_token: externalToken,
+    })),
   }
   const app = express()
   app.use(root, createSsoRouter({
     settings: { issuer, redirectUri, signingSecret },
     getOpenIdClient: async () => ({ oidc }),
   }))
-  return { client: request(app), oidc, externalToken }
+  return { client: request(app), oidc, externalToken, link }
 }
 
 function browserCookie(response, name) {
@@ -104,7 +116,7 @@ it('authorizes a linked user with Desk permissions and a one-time handoff', asyn
   expect(oidc.authorizationCodeGrant).toHaveBeenCalledTimes(1)
 })
 
-it('denies bad state and valid Hub identities without an explicit Desk link', async () => {
+it('denies bad state and Hub accounts that are not in Desk', async () => {
   const { client, oidc } = makeFixture({ linked: false })
   const start = await client.get(root + '/start').expect(303)
   const attempt = browserCookie(start, '__Host-desk-sso-attempt')
@@ -114,10 +126,40 @@ it('denies bad state and valid Hub identities without an explicit Desk link', as
   const result = await client.get(root + '/callback?state=test-state&code=test-code')
     .set('Cookie', attempt).expect(303).expect('Location', '/login?sso=failed')
   expect(result.headers['set-cookie'].join(';')).not.toContain('__Host-desk-sso-handoff')
-  expect(oidc.fetchUserInfo).not.toHaveBeenCalled()
 })
 
-it('omits sign-in routes when the pilot is disabled', async () => {
+async function signIn(client) {
+  const start = await client.get(root + '/start').expect(303)
+  return client.get(root + '/callback?state=test-state&code=test-code')
+    .set('Cookie', browserCookie(start, '__Host-desk-sso-attempt')).expect(303)
+}
+
+it('links a Desk user to the Hub account with the same email on first sign-in', async () => {
+  const { client, link } = makeFixture({ linked: false, invited: true })
+  const callback = await signIn(client)
+  expect(callback.headers.location).toBe('/login?sso=complete')
+  expect(link).toHaveBeenCalledExactlyOnceWith(
+    { email: 'desk-user@example.invalid', ssoIdentity: { $exists: false } },
+    { $set: { ssoIdentity: { issuer, subject } } },
+    { returnDocument: 'after' },
+  )
+  await client.post(root + '/complete')
+    .set('Cookie', browserCookie(callback, '__Host-desk-sso-handoff'))
+    .set('Origin', redirectUri.origin).expect(200)
+})
+
+it.each([
+  ['linked', { role: null }],
+  ['linked, with a deleted role', { role: 'removed' }],
+  ['not yet linked', { linked: false, invited: true, role: null }],
+])('refuses a Desk user without a role (%s)', async (_case, options) => {
+  const { client, link } = makeFixture(options)
+  const callback = await signIn(client)
+  expect(callback.headers.location).toBe('/login?sso=failed')
+  expect(link).not.toHaveBeenCalled()
+})
+
+it('omits sign-in routes when sign-in is not configured', async () => {
   const app = express()
   app.use(root, createSsoRouter({ settings: null }))
   await request(app).get(root + '/status').expect(200, { enabled: false })

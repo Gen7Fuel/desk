@@ -1,6 +1,7 @@
 const { createHash, randomBytes } = require('node:crypto')
 const express = require('express')
 const jwt = require('jsonwebtoken')
+const Role = require('../roles/role.model')
 const User = require('../users/user.model')
 const SsoAttempt = require('./auth.sso.model')
 const { getDeskJwtSecret, issueDeskToken } = require('./desk-session')
@@ -103,6 +104,28 @@ function linkedIdentity(issuer, subject) {
   return { 'ssoIdentity.issuer': issuer, 'ssoIdentity.subject': subject }
 }
 
+async function hasDeskRole(user) {
+  return Boolean(user?.role && await Role.exists({ name: user.role }))
+}
+
+// Access is granted in Desk under Settings -> Users. The first sign-in binds that entry to the
+// Hub account with the same email. Later sign-ins match on the Hub account ID alone.
+async function findDeskUser(issuer, subject, email) {
+  const linked = await User.findOne(linkedIdentity(issuer, subject))
+  if (linked) return await hasDeskRole(linked) ? linked : null
+
+  const address = typeof email === 'string' ? email.trim().toLowerCase() : ''
+  if (!address) return null
+  const unlinked = { email: address, ssoIdentity: { $exists: false } }
+  const invited = await User.findOne(unlinked)
+  if (!await hasDeskRole(invited)) return null
+  return User.findOneAndUpdate(
+    unlinked,
+    { $set: { ssoIdentity: { issuer, subject } } },
+    { returnDocument: 'after' },
+  )
+}
+
 function readHubTokenExpiry(externalToken, subject) {
   if (typeof externalToken !== 'string' || !externalToken || externalToken.length > 4096) {
     throw new Error('The Hub credential is missing')
@@ -187,14 +210,15 @@ function createSsoRouter({ settings = getSsoConfig(), getOpenIdClient } = {}) {
         return res.redirect(303, failedLogin)
       }
 
-      const user = await User.findOne(linkedIdentity(settings.issuer, subject))
-      if (!user) {
-        logRejection('callback', 'no Desk account is linked to this Hub account')
-        return res.redirect(303, failedLogin)
-      }
       const profile = await oidc.fetchUserInfo(config, tokens.access_token, subject)
       const externalToken = profile.hub_access_token
       readHubTokenExpiry(externalToken, subject)
+
+      const user = await findDeskUser(settings.issuer, subject, profile.email)
+      if (!user) {
+        logRejection('callback', 'no Desk user with a role matches this Hub account')
+        return res.redirect(303, failedLogin)
+      }
 
       await saveAttempt(res, handoffCookie, handoffTtl, {
         userId: user._id,
@@ -231,8 +255,8 @@ function createSsoRouter({ settings = getSsoConfig(), getOpenIdClient } = {}) {
         _id: handoff.userId,
         ...linkedIdentity(handoff.issuer, handoff.subject),
       })
-      if (!user) {
-        logRejection('completion', 'the account link no longer matches')
+      if (!await hasDeskRole(user)) {
+        logRejection('completion', 'the account link or Desk role no longer applies')
         return res.status(401).json(unavailable)
       }
 

@@ -37,13 +37,14 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('offers TheHub sign-in when enabled and retains the password form', async () => {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ enabled: true })))
+it('offers TheHub as the only way to sign in', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => Response.json({ enabled: true })))
   renderLogin()
 
   const link = await screen.findByRole('link', { name: 'Continue with TheHub' })
   expect(link.getAttribute('href')).toBe('/api/auth/sso/start')
-  expect(screen.getByLabelText('Password')).toBeTruthy()
+  expect(screen.queryByLabelText('Password')).toBeNull()
+  expect(screen.queryByRole('button')).toBeNull()
 })
 
 it('consumes the browser handoff once under StrictMode', async () => {
@@ -78,4 +79,12 @@ it('returns to an actionable login state when the handoff has expired', async ()
     replace: true,
   }))
   expect(localStorage.getItem('token')).toBeNull()
+})
+
+it('says so when sign-in is unavailable', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => Response.json({ enabled: false })))
+  renderLogin()
+
+  expect((await screen.findByRole('alert')).textContent).toContain('Sign-in is unavailable')
+  expect(screen.queryByRole('link')).toBeNull()
 })
