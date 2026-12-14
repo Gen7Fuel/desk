@@ -1,4 +1,5 @@
 import { deliveredLitres, validateDeliveredLitres } from './litres'
+import type { FuelInvoiceCustomerMapping } from './customer-mappings-api'
 import type { ExtractedFields } from './types'
 import { apiFetch } from '@/lib/api'
 
@@ -49,20 +50,21 @@ function addDays(isoDate: string, days: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
-/**
- * Extracts the customer/site name from the start of shipTo — which also has
- * the delivery address concatenated right after it with no delimiter — by
- * matching against the known names in CUSTOMER_ID_MAP (longest first, so no
- * name can shadow another), e.g. "Freddies Gen7 LP" or "Sioux Valley
- * GasMart". Falls back to the legacy "...LP" heuristic for a Gen7 LP site
- * that hasn't been added to the map yet.
- */
+function cleanShipToName(value: string): string {
+  return value.trim().replace(/\s+/gu, ' ')
+}
+
+function normalizeShipToName(value: string): string {
+  return cleanShipToName(value).toLowerCase()
+}
+
 function parseShipToSiteName(shipTo: string | null | undefined): string {
   if (!shipTo) return ''
   const trimmed = shipTo.trim()
+  const normalized = normalizeShipToName(trimmed)
   const known = Object.keys(CUSTOMER_ID_MAP)
     .sort((a, b) => b.length - a.length)
-    .find((name) => trimmed.startsWith(name))
+    .find((name) => normalized.startsWith(normalizeShipToName(name)))
   if (known) return known
   const m = trimmed.match(/^(.*?LP)\b/)
   return m ? m[1].trim() : trimmed
@@ -130,9 +132,9 @@ export async function createBill(
   fields: ExtractedFields,
   attachmentKey: string,
   sageToken: string,
+  siteName = parseShipToSiteName(fields.shipTo),
 ): Promise<string> {
   const manifest = fields.manifest ?? 'Unknown'
-  const siteName = parseShipToSiteName(fields.shipTo)
   const referenceNumber = `BOL # ${manifest} - ${siteName}`
   const billDate = toISODate(fields.billDate)
   const dueDate = addDays(billDate, parseDueDays(fields.terms))
@@ -240,10 +242,48 @@ const CUSTOMER_ID_MAP: Record<string, string> = {
   'BON Community Store': 'C00330',
 }
 
-function resolveCustomerId(siteName: string): string {
-  const id = CUSTOMER_ID_MAP[siteName]
-  if (!id) throw new Error(`Unknown customer for Ship To: "${siteName}"`)
-  return id
+interface InvoiceCustomer {
+  siteName: string
+  customerId: string
+}
+
+export function resolveInvoiceCustomer(
+  shipTo: ExtractedFields['shipTo'],
+  mappings: ReadonlyArray<FuelInvoiceCustomerMapping> = [],
+): InvoiceCustomer {
+  const siteName = parseShipToSiteName(shipTo)
+  const customerId = Object.hasOwn(CUSTOMER_ID_MAP, siteName)
+    ? CUSTOMER_ID_MAP[siteName]
+    : undefined
+  const normalizedShipTo = normalizeShipToName(shipTo ?? '')
+  const minimumLength = customerId ? normalizeShipToName(siteName).length : 0
+  const matches = mappings
+    .map((mapping) => ({
+      ...mapping,
+      normalizedName: normalizeShipToName(mapping.shipToName),
+    }))
+    .filter(({ normalizedName }) => {
+      const next = normalizedShipTo.slice(normalizedName.length)
+      return (
+        normalizedName.length > 0 &&
+        normalizedName.length >= minimumLength &&
+        normalizedShipTo.startsWith(normalizedName) &&
+        !/^[\p{L}\p{M}\p{N}_]/u.test(next)
+      )
+    })
+    .sort((a, b) => b.normalizedName.length - a.normalizedName.length)
+  const match = matches.at(0)
+  if (match) {
+    if (match.normalizedName.length === matches.at(1)?.normalizedName.length)
+      throw new Error(`Multiple customer mappings for Ship To: "${shipTo}"`)
+    return {
+      siteName: cleanShipToName(match.shipToName),
+      customerId: match.customerId.trim(),
+    }
+  }
+  if (!customerId)
+    throw new Error(`Unknown customer for Ship To: "${siteName}"`)
+  return { siteName, customerId }
 }
 
 /**
@@ -259,12 +299,15 @@ export async function createInvoice(
   fields: ExtractedFields,
   attachmentKey: string,
   sageToken: string,
-  { includeLitres = false }: { includeLitres?: boolean } = {},
+  {
+    includeLitres = false,
+    customer,
+  }: { includeLitres?: boolean; customer?: InvoiceCustomer } = {},
 ): Promise<string> {
   if (includeLitres) validateDeliveredLitres(fields)
   const manifest = fields.manifest ?? 'Unknown'
-  const siteName = parseShipToSiteName(fields.shipTo)
-  const customerId = resolveCustomerId(siteName)
+  const { siteName, customerId } =
+    customer ?? resolveInvoiceCustomer(fields.shipTo)
   const bolRef = `BOL#${manifest}-${siteName}`
   const referenceNumber = bolRef
   const invoiceDate = toISODate(fields.billDate)
