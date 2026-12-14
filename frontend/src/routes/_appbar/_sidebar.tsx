@@ -63,6 +63,11 @@ const sidebarLinks: Record<
       permission: 'hub.fleetCardCompliance',
     },
     {
+      label: 'PO Card Check Log',
+      path: '/hub/po-card-check-log',
+      permission: 'hub.fleetCardCompliance',
+    },
+    {
       label: 'A/R Paid Report',
       path: '/hub/ar-paid-report',
       permission: 'hub.arPaidReport',
