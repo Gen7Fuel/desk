@@ -48,6 +48,7 @@ import { Route as AppbarSidebarHubFleetCardsRouteImport } from './routes/_appbar
 import { Route as AppbarSidebarHubFleetCustomersRouteImport } from './routes/_appbar/_sidebar/hub/fleet-customers'
 import { Route as AppbarSidebarHubIntacctRouteImport } from './routes/_appbar/_sidebar/hub/intacct'
 import { Route as AppbarSidebarHubPayablesRouteImport } from './routes/_appbar/_sidebar/hub/payables'
+import { Route as AppbarSidebarHubPoCardCheckLogRouteImport } from './routes/_appbar/_sidebar/hub/po-card-check-log'
 import { Route as AppbarSidebarHubPosReportsRouteImport } from './routes/_appbar/_sidebar/hub/pos-reports'
 import { Route as AppbarSidebarHubReceivablesRouteImport } from './routes/_appbar/_sidebar/hub/receivables'
 import { Route as AppbarSidebarHubShiftsRouteImport } from './routes/_appbar/_sidebar/hub/shifts'
@@ -286,6 +287,12 @@ const AppbarSidebarHubPayablesRoute =
     path: '/payables',
     getParentRoute: () => AppbarSidebarHubRoute,
   } as any)
+const AppbarSidebarHubPoCardCheckLogRoute =
+  AppbarSidebarHubPoCardCheckLogRouteImport.update({
+    id: '/po-card-check-log',
+    path: '/po-card-check-log',
+    getParentRoute: () => AppbarSidebarHubRoute,
+  } as any)
 const AppbarSidebarHubPosReportsRoute =
   AppbarSidebarHubPosReportsRouteImport.update({
     id: '/pos-reports',
@@ -493,6 +500,7 @@ export interface FileRoutesByFullPath {
   '/hub/fleet-customers': typeof AppbarSidebarHubFleetCustomersRoute
   '/hub/intacct': typeof AppbarSidebarHubIntacctRouteWithChildren
   '/hub/payables': typeof AppbarSidebarHubPayablesRoute
+  '/hub/po-card-check-log': typeof AppbarSidebarHubPoCardCheckLogRoute
   '/hub/pos-reports': typeof AppbarSidebarHubPosReportsRoute
   '/hub/receivables': typeof AppbarSidebarHubReceivablesRoute
   '/hub/shifts': typeof AppbarSidebarHubShiftsRoute
@@ -552,6 +560,7 @@ export interface FileRoutesByTo {
   '/hub/fleet-cards': typeof AppbarSidebarHubFleetCardsRoute
   '/hub/fleet-customers': typeof AppbarSidebarHubFleetCustomersRoute
   '/hub/payables': typeof AppbarSidebarHubPayablesRoute
+  '/hub/po-card-check-log': typeof AppbarSidebarHubPoCardCheckLogRoute
   '/hub/pos-reports': typeof AppbarSidebarHubPosReportsRoute
   '/hub/receivables': typeof AppbarSidebarHubReceivablesRoute
   '/hub/shifts': typeof AppbarSidebarHubShiftsRoute
@@ -623,6 +632,7 @@ export interface FileRoutesById {
   '/_appbar/_sidebar/hub/fleet-customers': typeof AppbarSidebarHubFleetCustomersRoute
   '/_appbar/_sidebar/hub/intacct': typeof AppbarSidebarHubIntacctRouteWithChildren
   '/_appbar/_sidebar/hub/payables': typeof AppbarSidebarHubPayablesRoute
+  '/_appbar/_sidebar/hub/po-card-check-log': typeof AppbarSidebarHubPoCardCheckLogRoute
   '/_appbar/_sidebar/hub/pos-reports': typeof AppbarSidebarHubPosReportsRoute
   '/_appbar/_sidebar/hub/receivables': typeof AppbarSidebarHubReceivablesRoute
   '/_appbar/_sidebar/hub/shifts': typeof AppbarSidebarHubShiftsRoute
@@ -689,6 +699,7 @@ export interface FileRouteTypes {
     | '/hub/fleet-customers'
     | '/hub/intacct'
     | '/hub/payables'
+    | '/hub/po-card-check-log'
     | '/hub/pos-reports'
     | '/hub/receivables'
     | '/hub/shifts'
@@ -748,6 +759,7 @@ export interface FileRouteTypes {
     | '/hub/fleet-cards'
     | '/hub/fleet-customers'
     | '/hub/payables'
+    | '/hub/po-card-check-log'
     | '/hub/pos-reports'
     | '/hub/receivables'
     | '/hub/shifts'
@@ -818,6 +830,7 @@ export interface FileRouteTypes {
     | '/_appbar/_sidebar/hub/fleet-customers'
     | '/_appbar/_sidebar/hub/intacct'
     | '/_appbar/_sidebar/hub/payables'
+    | '/_appbar/_sidebar/hub/po-card-check-log'
     | '/_appbar/_sidebar/hub/pos-reports'
     | '/_appbar/_sidebar/hub/receivables'
     | '/_appbar/_sidebar/hub/shifts'
@@ -1127,6 +1140,13 @@ declare module '@tanstack/react-router' {
       path: '/payables'
       fullPath: '/hub/payables'
       preLoaderRoute: typeof AppbarSidebarHubPayablesRouteImport
+      parentRoute: typeof AppbarSidebarHubRoute
+    }
+    '/_appbar/_sidebar/hub/po-card-check-log': {
+      id: '/_appbar/_sidebar/hub/po-card-check-log'
+      path: '/po-card-check-log'
+      fullPath: '/hub/po-card-check-log'
+      preLoaderRoute: typeof AppbarSidebarHubPoCardCheckLogRouteImport
       parentRoute: typeof AppbarSidebarHubRoute
     }
     '/_appbar/_sidebar/hub/pos-reports': {
@@ -1546,6 +1566,7 @@ interface AppbarSidebarHubRouteChildren {
   AppbarSidebarHubFleetCustomersRoute: typeof AppbarSidebarHubFleetCustomersRoute
   AppbarSidebarHubIntacctRoute: typeof AppbarSidebarHubIntacctRouteWithChildren
   AppbarSidebarHubPayablesRoute: typeof AppbarSidebarHubPayablesRoute
+  AppbarSidebarHubPoCardCheckLogRoute: typeof AppbarSidebarHubPoCardCheckLogRoute
   AppbarSidebarHubPosReportsRoute: typeof AppbarSidebarHubPosReportsRoute
   AppbarSidebarHubReceivablesRoute: typeof AppbarSidebarHubReceivablesRoute
   AppbarSidebarHubShiftsRoute: typeof AppbarSidebarHubShiftsRoute
@@ -1563,6 +1584,7 @@ const AppbarSidebarHubRouteChildren: AppbarSidebarHubRouteChildren = {
   AppbarSidebarHubFleetCustomersRoute: AppbarSidebarHubFleetCustomersRoute,
   AppbarSidebarHubIntacctRoute: AppbarSidebarHubIntacctRouteWithChildren,
   AppbarSidebarHubPayablesRoute: AppbarSidebarHubPayablesRoute,
+  AppbarSidebarHubPoCardCheckLogRoute: AppbarSidebarHubPoCardCheckLogRoute,
   AppbarSidebarHubPosReportsRoute: AppbarSidebarHubPosReportsRoute,
   AppbarSidebarHubReceivablesRoute: AppbarSidebarHubReceivablesRoute,
   AppbarSidebarHubShiftsRoute: AppbarSidebarHubShiftsRoute,
