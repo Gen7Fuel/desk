@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiFetch } from '../api'
-import { createInvoice } from './sage-api'
+import { createInvoice, resolveInvoiceCustomer } from './sage-api'
 import { deliveredLitres } from './litres'
 import { fuelEntry, fuelInvoice } from './test-fixtures'
 
@@ -19,6 +19,14 @@ function submittedBody() {
 }
 
 describe('AR invoice Ship To mapping', () => {
+  it('keeps the more specific legacy alias when the Hub match is shorter', () => {
+    expect(
+      resolveInvoiceCustomer('  freddies GEN7   lp 123 Example Road ', [
+        { shipToName: 'Freddies Gen7', customerId: 'C90001' },
+      ]),
+    ).toEqual({ siteName: 'Freddies Gen7 LP', customerId: 'C00140' })
+  })
+
   it.each(['Sioux Valley GasMart', 'Sioux Valley Gen7'])(
     'uses the Sioux Valley customer when Ship To starts with %s',
     async (name) => {

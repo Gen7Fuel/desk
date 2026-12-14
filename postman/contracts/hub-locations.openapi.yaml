@@ -1,10 +1,9 @@
 openapi: 3.0.3
 info:
   title: Hub locations read contract used by Desk
-  version: 1.0.0
+  version: 1.1.0
   description: >-
-    Consumer subset of the public read route in ../thehub/backend/routes/location.js.
-    Additional provider fields are allowed; Desk retains only identity, names and timezone.
+    Consumer subset of Hub location reads used by Desk.
     Synthetic examples are used; no production location records are included.
 servers:
   - url: https://app.gen7fuel.com
@@ -37,3 +36,39 @@ paths:
           content:
             application/json:
               example: { message: Failed to fetch locations. }
+  /api/locations/fuel-invoice-customers:
+    get:
+      operationId: readFuelInvoiceCustomers
+      security:
+        - hubBearer: []
+      responses:
+        '200':
+          description: Configured store mappings from Hub Settings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mappings]
+                properties:
+                  mappings:
+                    type: array
+                    items:
+                      type: object
+                      required: [shipToName, customerId]
+                      properties:
+                        shipToName: { type: string }
+                        customerId: { type: string }
+              example:
+                mappings:
+                  - shipToName: Example Station
+                    customerId: C00001
+        '401':
+          description: Hub session is missing or invalid
+        '500':
+          description: Fuel invoice mappings could not be read
+components:
+  securitySchemes:
+    hubBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

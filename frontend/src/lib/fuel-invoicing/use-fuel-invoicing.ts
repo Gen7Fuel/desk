@@ -2,7 +2,13 @@ import { useState } from 'react'
 import { createLog } from '../log-api'
 import { extractFieldsFromRects } from './pdf-extractor'
 import { buildFilename } from './filename'
-import { createAttachment, createBill, createInvoice } from './sage-api'
+import { fetchFuelInvoiceCustomerMappings } from './customer-mappings-api'
+import {
+  createAttachment,
+  createBill,
+  createInvoice,
+  resolveInvoiceCustomer,
+} from './sage-api'
 import { validateDeliveredLitres } from './litres'
 import type { ExtractedFields } from './types'
 
@@ -52,6 +58,8 @@ export function useFuelInvoicing(sageToken: string) {
       if (!fields) throw new Error('No invoice data extracted from the PDF.')
       // Validate before any Sage writes, including the attachment and AP bill.
       if (includeLitres) validateDeliveredLitres(fields)
+      const mappings = await fetchFuelInvoiceCustomerMappings()
+      const customer = resolveInvoiceCustomer(fields.shipTo, mappings)
 
       // ── Step 1: create attachment in Sage Intacct ──────────────────────────
       const attachmentKey = await createAttachment(
@@ -62,12 +70,18 @@ export function useFuelInvoicing(sageToken: string) {
       )
 
       // ── Step 2: create accounts-payable bill ───────────────────────────────
-      const billKey = await createBill(fields, attachmentKey, sageToken)
+      const billKey = await createBill(
+        fields,
+        attachmentKey,
+        sageToken,
+        customer.siteName,
+      )
       void billKey
 
       // ── Step 3: create accounts-receivable invoice ───────────────────────
       const invoiceKey = await createInvoice(fields, attachmentKey, sageToken, {
         includeLitres,
+        customer,
       })
       void invoiceKey
 

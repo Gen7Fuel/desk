@@ -13,9 +13,13 @@ import { Route } from '../../routes/_appbar/_fuel/fuel-invoicing'
 import { extractFieldsFromRects } from './pdf-extractor'
 import { fuelEntry, fuelInvoice } from './test-fixtures'
 import type { ComponentType } from 'react'
+import type { FuelInvoiceCustomerMapping } from './customer-mappings-api'
 
 vi.mock('../api', () => ({ apiFetch: vi.fn() }))
-vi.mock('../permissions', () => ({ can: () => true }))
+vi.mock('../permissions', () => ({
+  can: () => true,
+  getExternalToken: () => 'hub-test-token',
+}))
 vi.mock('../log-api', () => ({ createLog: vi.fn().mockResolvedValue({}) }))
 vi.mock('./pdf-extractor', () => ({ extractFieldsFromRects: vi.fn() }))
 vi.mock('@tanstack/react-router', () => ({
@@ -27,16 +31,26 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 
 const Page = (Route as unknown as { component: ComponentType }).component
+const hubFetch = vi.fn<typeof fetch>()
+
+function hubMappings(mappings: Array<FuelInvoiceCustomerMapping>) {
+  return new Response(JSON.stringify({ mappings }))
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
+  hubFetch.mockReset().mockResolvedValue(hubMappings([]))
+  vi.stubGlobal('fetch', hubFetch)
   vi.mocked(extractFieldsFromRects).mockResolvedValue(fuelInvoice())
   vi.mocked(apiFetch).mockResolvedValue({
     ok: true,
     json: () => Promise.resolve({ 'ia::result': { key: 'test-key' } }),
   } as Response)
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 async function upload() {
   const file = new File(['test'], 'invoice.pdf', { type: 'application/pdf' })
@@ -49,6 +63,93 @@ async function upload() {
   await waitFor(() => expect(extractFieldsFromRects).toHaveBeenCalled())
   await screen.findByText('Invoice Details')
 }
+
+describe('fuel invoicing submission', () => {
+  it('uses the current Hub mapping for both Sage writes on each submission', async () => {
+    vi.mocked(extractFieldsFromRects).mockResolvedValue(
+      fuelInvoice({ shipTo: 'new  site GEN7 123 Example Road' }),
+    )
+    hubFetch
+      .mockResolvedValueOnce(
+        hubMappings([
+          { shipToName: 'New Site', customerId: 'C90001' },
+          { shipToName: 'New Site Gen7', customerId: 'C90002' },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        hubMappings([{ shipToName: 'New Site Gen7', customerId: 'C90003' }]),
+      )
+
+    render(<Page />)
+    for (const customerId of ['C90002', 'C90003']) {
+      vi.mocked(apiFetch).mockClear()
+      await upload()
+      fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+      await waitFor(() => expect(screen.queryByText('invoice.pdf')).toBeNull())
+
+      const calls = vi.mocked(apiFetch).mock.calls
+      expect(JSON.parse(String(calls[1][1]?.body))).toMatchObject({
+        referenceNumber: 'BOL # test-bol - New Site Gen7',
+      })
+      expect(JSON.parse(String(calls[2][1]?.body))).toMatchObject({
+        referenceNumber: 'BOL#test-bol-New Site Gen7',
+        customer: { id: customerId },
+      })
+    }
+
+    expect(hubFetch).toHaveBeenCalledTimes(2)
+    expect(hubFetch).toHaveBeenLastCalledWith(
+      'https://app.gen7fuel.com/api/locations/fuel-invoice-customers',
+      {
+        cache: 'no-store',
+        headers: { Authorization: 'Bearer hub-test-token' },
+      },
+    )
+  })
+
+  it('rejects an unmapped Ship To before making any Sage requests', async () => {
+    vi.mocked(extractFieldsFromRects).mockResolvedValue(
+      fuelInvoice({ shipTo: 'Unmapped Gen7 123 Example Road' }),
+    )
+    hubFetch.mockResolvedValueOnce(
+      hubMappings([{ shipToName: 'Unmapped Gen', customerId: 'C90001' }]),
+    )
+    render(<Page />)
+    await upload()
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+    await screen.findByText(
+      'Unknown customer for Ship To: "Unmapped Gen7 123 Example Road"',
+    )
+    expect(apiFetch).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [503, /Could not load fuel invoice customer mappings/],
+    [401, /Desk could not access fuel invoice customer mappings/],
+    [403, /Desk could not access fuel invoice customer mappings/],
+  ])('blocks Sage writes when Hub returns %s', async (status, message) => {
+    hubFetch.mockResolvedValueOnce(new Response(null, { status }))
+    render(<Page />)
+    await upload()
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+    await screen.findByText(message)
+    expect(apiFetch).not.toHaveBeenCalled()
+  })
+
+  it('blocks Sage writes when the strongest mapping is ambiguous', async () => {
+    hubFetch.mockResolvedValueOnce(
+      hubMappings([
+        { shipToName: 'Freddies Gen7 LP', customerId: 'C90001' },
+        { shipToName: 'freddies  gen7 lp', customerId: 'C90002' },
+      ]),
+    )
+    render(<Page />)
+    await upload()
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+    await screen.findByText(/Multiple customer mappings for Ship To/)
+    expect(apiFetch).not.toHaveBeenCalled()
+  })
+})
 
 describe('fuel invoicing Litres switch', () => {
   it('is labelled and defaults off again after remounting', () => {
@@ -114,6 +215,7 @@ describe('fuel invoicing Litres switch', () => {
     await upload()
     fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
     expect(screen.getByRole<HTMLButtonElement>('switch').disabled).toBe(true)
+    await waitFor(() => expect(apiFetch).toHaveBeenCalled())
     act(() =>
       finish({
         ok: false,
