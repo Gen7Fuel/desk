@@ -126,4 +126,40 @@ describe('ingestArchive', () => {
     expect(r.ok).toBe(false)
     expect(r.verifyFailures).toHaveLength(2)
   })
+
+  describe('streaming mode', () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ name: `f${i}.jpg`, body: `body-${i}` }))
+
+    it('uploads with bounded parallelism and ends with the same result as serial mode', async () => {
+      const store = memoryStore(); let active = 0, peak = 0
+      const put = store.putObject.bind(store)
+      store.putObject = async a => { active++; peak = Math.max(peak, active); await new Promise(r => setTimeout(r, 5)); const r = await put(a); active--; return r }
+      const r = await ingestArchive({ ...base, tarStream: await makeTar(many), store, concurrency: 4 })
+      expect(r).toMatchObject({ ok: true, stored: 12, entries: 12 })
+      expect(peak).toBeGreaterThan(1)
+      expect(peak).toBeLessThanOrEqual(4)
+      expect(store.objects.size).toBe(12)
+    })
+
+    it('skips the upload when the store already has the object', async () => {
+      const store = memoryStore(); store.has = async sha => store.objects.has(sha)
+      await ingestArchive({ ...base, tarStream: await makeTar(many), store })
+      store.calls.put = 0
+      const r = await ingestArchive({ ...base, tarStream: await makeTar(many), store })
+      expect(r).toMatchObject({ ok: true, stored: 0, alreadyStored: 12 })
+      expect(store.calls.put).toBe(0)
+    })
+
+    it('read-back sampling checks a fraction of new objects, none, or all', async () => {
+      const run = async readBack => ingestArchive({ ...base, tarStream: await makeTar(many), store: memoryStore(), readBack, sampleEvery: 4 })
+      expect((await run('sample')).readBackChecked).toBe(3)
+      expect((await run('none')).readBackChecked).toBe(0)
+      expect((await run('all')).readBackChecked).toBe(12)
+    })
+
+    it('propagates a storage error instead of reporting success', async () => {
+      const store = memoryStore(); store.putObject = async () => { throw new Error('boom') }
+      await expect(ingestArchive({ ...base, tarStream: await makeTar(many), store, concurrency: 3 })).rejects.toThrow('boom')
+    })
+  })
 })

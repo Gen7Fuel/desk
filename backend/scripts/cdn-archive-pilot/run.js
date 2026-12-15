@@ -5,6 +5,7 @@
 //   node run.js p3 --archive <blob path of legacy TAR> [--live-copy 20]
 //   node run.js verify-sample [--percent 5] [--container cdn-objects]   (read-only: re-hash stored objects)
 //   node run.js reconcile   (read-only: every verified-archive sidecar entry must be present in the stores)
+//   node run.js legacy-backfill --archive <legacy TAR blob path> [--container cdn-objects] [--concurrency 12]
 //   node run.js live-backfill [--dry-run] [--limit N] [--batch 1000] [--concurrency 16] [--container cdn-objects] [--manifest file]
 //
 // Environment (never printed):
@@ -76,6 +77,32 @@ async function ingestFrom({ tarPath, expected, liveKeys, provenance }) {
   const report = await ingestArchive({ tarStream: tee, archiveId, provenance, expected, liveKeys, store })
   report.tar = { path: tarPath, etag: props.etag, length, sha256: hash.digest('hex') }
   return report
+}
+
+async function legacyBackfill() {
+  const container = opt('container', 'cdn-objects')
+  if (container === 'hub') throw new Error('Refusing to write into the source container')
+  const dest = backup().getContainerClient(container)
+  if ((await dest.getProperties()).blobPublicAccess) throw new Error('Destination container is not private')
+  const tarPath = opt('archive')
+  if (!/^cdn_backup\/cdn-\d{4}-\d{2}\.tar$/.test(tarPath || '')) throw new Error('Not a legacy monthly TAR path')
+  const src = backup().getContainerClient(SOURCE_CONTAINER).getBlockBlobClient(tarPath)
+  const props = await src.getProperties()
+  const dl = await src.download(0, undefined, { conditions: { ifMatch: props.etag } })
+  const hash = crypto.createHash('sha256'); let length = 0; const t0 = Date.now()
+  const tee = new PassThrough()
+  dl.readableStreamBody.on('data', c => { hash.update(c); length += c.length })
+  dl.readableStreamBody.pipe(tee)
+  const archiveId = tarPath.replace(/^cdn_backup\//, '').replace(/\.tar$/, '')
+  const r = await ingestArchive({
+    tarStream: tee, archiveId, provenance: `legacy:${archiveId}`, expected: null, liveKeys: null, store: new AzureStore(dest),
+    concurrency: Number(opt('concurrency', 12)), readBack: 'sample', sampleEvery: 20,
+    onProgress: p => console.error(`${archiveId}: ${p.entries} files, ${(length / 2 ** 30).toFixed(2)}/${(props.contentLength / 2 ** 30).toFixed(2)} GiB read, stored=${p.stored} existing=${p.alreadyStored}`),
+  })
+  const seconds = (Date.now() - t0) / 1000
+  r.tar = { path: tarPath, etag: props.etag, length, sha256: hash.digest('hex'), sizeMatchesBlob: length === props.contentLength }
+  r.ok = r.ok && r.tar.sizeMatchesBlob
+  return { run: 'legacy-backfill', container, seconds: Math.round(seconds), mibPerSecond: Number(((length / 2 ** 20) / Math.max(seconds, 1)).toFixed(2)), ...r }
 }
 
 async function p2() {
@@ -185,7 +212,7 @@ async function reconcile() {
 }
 
 ;(async () => {
-  const fn = { p1, p2, p3, 'live-backfill': liveBackfill, 'verify-sample': verifySample, reconcile }[cmd]
+  const fn = { p1, p2, p3, 'live-backfill': liveBackfill, 'verify-sample': verifySample, reconcile, 'legacy-backfill': legacyBackfill }[cmd]
   if (!fn) { console.error('usage: node run.js p1|p2|p3 ...'); process.exit(2) }
   const out = await fn()
   // Report holds counts, names, hashes and byte totals only.

@@ -31,32 +31,55 @@ const objectPath = sha => `objects/${sha.slice(0, 2)}/${sha}`
 const key = (sha, size) => `${sha}:${size}`
 
 /**
- * Stream one TAR through validation and ingestion.
+ * Stream one TAR through validation and ingestion. Files are uploaded as they arrive (bounded parallelism),
+ * so memory stays at about `concurrency` files regardless of archive size.
  * @param {object} o
  * @param {NodeJS.ReadableStream} o.tarStream
  * @param {string} o.archiveId
  * @param {string} o.provenance           e.g. "daily:2026-11-17/612914ff"
  * @param {Map<string,{sha256,size,contentType?,lastModified?}>|null} o.expected  sidecar entries by name (null for legacy)
- * @param {Set<string>|null} o.liveKeys   "sha:size" keys already present in the live CDN; those are counted, not stored
- * @param {object} o.store
+ * @param {Set<string>|null} o.liveKeys   "sha:size" keys already present in live; counted, not stored
+ * @param {object} o.store                putObject, verifyObject, getJson, putJson, optional has(sha,size)
+ * @param {number} o.concurrency          uploads in flight (default 1)
+ * @param {'all'|'sample'|'none'} o.readBack  full read-back of every / every Nth / no new object (default 'all')
+ * @param {(p:object)=>void} o.onProgress called about every 250 entries
  */
-async function ingestArchive({ tarStream, archiveId, provenance, expected = null, liveKeys = null, store, now = () => new Date() }) {
+async function ingestArchive({ tarStream, archiveId, provenance, expected = null, liveKeys = null, store, concurrency = 1,
+  readBack = 'all', sampleEvery = 20, onProgress = () => {}, now = () => new Date() }) {
   const report = {
     archiveId, provenance, startedAt: now().toISOString(), entries: 0, bytesRead: 0, bytesWritten: 0,
-    inLive: 0, stored: 0, alreadyStored: 0, rejected: [], verifyFailures: [], missingFromArchive: 0,
+    inLive: 0, stored: 0, alreadyStored: 0, readBackChecked: 0, rejected: [], verifyFailures: [], missingFromArchive: 0,
     manifest: null, ok: false,
   }
   const seen = new Map() // name -> sha
-  const accepted = new Map() // sha:size -> {sha,size,names:Set,contentType,originalDate}
+  const objects = new Map() // sha:size -> {sha,size,names:Set,contentType,originalDate}
   const extract = tar.extract()
-  const work = []
+  const inflight = new Set()
+  let firstError = null
+  let newCount = 0
   const reject = (name, reason) => report.rejected.push({ name: String(name).slice(0, 120), reason })
+
+  async function storeNew(o, buf) {
+    try {
+      const have = typeof store.has === 'function' ? await store.has(o.sha, o.size) : false
+      let outcome = 'exists'
+      if (!have) {
+        outcome = await store.putObject({
+          sha: o.sha, size: o.size, buf, contentType: o.contentType,
+          metadata: { sha256: o.sha, provenance, originalmtime: o.originalDate || 'unknown' },
+        })
+      }
+      if (outcome === 'stored') { report.stored++; report.bytesWritten += o.size } else report.alreadyStored++
+      const check = readBack === 'all' || (readBack === 'sample' && outcome === 'stored' && (++newCount % sampleEvery === 0))
+      if (check) { report.readBackChecked++; if (!(await store.verifyObject(o.sha, o.size))) report.verifyFailures.push(o.sha) }
+    } catch (err) { firstError = firstError || err }
+  }
 
   extract.on('entry', (header, stream, next) => {
     const chunks = []
     stream.on('data', c => chunks.push(c))
     stream.on('error', next)
-    stream.on('end', () => {
+    stream.on('end', async () => {
       try {
         const buf = Buffer.concat(chunks)
         const name = header.name.replace(/^\.\//, '')
@@ -69,6 +92,7 @@ async function ingestArchive({ tarStream, archiveId, provenance, expected = null
           return next()
         }
         report.entries++
+        if (report.entries % 250 === 0) onProgress({ entries: report.entries, bytesRead: report.bytesRead, stored: report.stored, alreadyStored: report.alreadyStored })
         const sha = sha256(buf)
         if (expected) {
           const want = expected.get(name)
@@ -81,13 +105,16 @@ async function ingestArchive({ tarStream, archiveId, provenance, expected = null
         }
         seen.set(name, sha)
         const k = key(sha, buf.length)
-        let a = accepted.get(k)
-        if (!a) {
-          a = { sha, size: buf.length, names: new Set(), contentType: expected?.get(name)?.contentType || guessContentType(name),
-            originalDate: expected?.get(name)?.lastModified || null, buf }
-          accepted.set(k, a)
-        }
-        a.names.add(name)
+        let o = objects.get(k)
+        if (o) { o.names.add(name); return next() }
+        o = { sha, size: buf.length, names: new Set([name]), contentType: expected?.get(name)?.contentType || guessContentType(name),
+          originalDate: expected?.get(name)?.lastModified || null }
+        objects.set(k, o)
+        if (liveKeys && liveKeys.has(k)) { report.inLive += 1; return next() }
+        const task = storeNew(o, buf).finally(() => inflight.delete(task))
+        inflight.add(task)
+        if (inflight.size >= concurrency) await Promise.race(inflight)
+        if (firstError) return next(firstError)
         next()
       } catch (err) { next(err) }
     })
@@ -99,35 +126,34 @@ async function ingestArchive({ tarStream, archiveId, provenance, expected = null
     tarStream.on('error', reject2)
     tarStream.pipe(extract)
   })
-  void work
+  await Promise.all(inflight)
+  if (firstError) throw firstError
 
   if (expected) report.missingFromArchive = [...expected.keys()].filter(n => !seen.has(n)).length
 
-  for (const a of accepted.values()) {
-    const k = key(a.sha, a.size)
-    if (liveKeys && liveKeys.has(k)) { report.inLive += a.names.size; continue }
-    const outcome = await store.putObject({
-      sha: a.sha, size: a.size, buf: a.buf, contentType: a.contentType,
-      metadata: { sha256: a.sha, provenance, originalmtime: a.originalDate || 'unknown' },
-    })
-    if (outcome === 'stored') { report.stored++; report.bytesWritten += a.size } else report.alreadyStored++
-    const back = await store.verifyObject(a.sha, a.size)
-    if (!back) report.verifyFailures.push(a.sha)
-    const existing = await store.getJson(`index/objects/${a.sha}.json`)
-    const names = new Set([...(existing?.names || []), ...a.names])
-    const archives = new Set([...(existing?.archives || []), archiveId])
-    await store.putJson(`index/objects/${a.sha}.json`, {
-      sha256: a.sha, size: a.size, contentType: existing?.contentType || a.contentType,
-      originalDate: existing?.originalDate || a.originalDate || 'unknown',
-      provenance: existing?.provenance || provenance, names: [...names], archives: [...archives],
-    })
-    for (const n of a.names) {
-      const rec = (await store.getJson(`index/names/${n}.json`)) || []
-      if (!rec.some(r => r.sha256 === a.sha)) rec.push({ sha256: a.sha, size: a.size, contentType: a.contentType, originalDate: a.originalDate || 'unknown', archives: [archiveId] })
-      else rec.find(r => r.sha256 === a.sha).archives = [...new Set([...rec.find(r => r.sha256 === a.sha).archives, archiveId])]
-      await store.putJson(`index/names/${n}.json`, rec)
+  // inLive counts distinct objects; names already in live need no index here (the live backfill indexed them).
+  const toIndex = [...objects.values()].filter(o => !(liveKeys && liveKeys.has(key(o.sha, o.size))))
+  let ix = 0
+  await Promise.all(Array.from({ length: Math.max(1, concurrency) }, async () => {
+    while (ix < toIndex.length) {
+      const o = toIndex[ix++]
+      const existing = await store.getJson(`index/objects/${o.sha}.json`)
+      const names = new Set([...(existing?.names || []), ...o.names])
+      const archives = new Set([...(existing?.archives || []), archiveId])
+      await store.putJson(`index/objects/${o.sha}.json`, {
+        sha256: o.sha, size: o.size, contentType: existing?.contentType || o.contentType,
+        originalDate: existing?.originalDate || o.originalDate || 'unknown',
+        provenance: existing?.provenance || provenance, names: [...names], archives: [...archives],
+      })
+      for (const n of o.names) {
+        const rec = (await store.getJson(`index/names/${n}.json`)) || []
+        const hit = rec.find(r => r.sha256 === o.sha)
+        if (!hit) rec.push({ sha256: o.sha, size: o.size, contentType: o.contentType, originalDate: o.originalDate || 'unknown', archives: [archiveId] })
+        else hit.archives = [...new Set([...hit.archives, archiveId])]
+        await store.putJson(`index/names/${n}.json`, rec)
+      }
     }
-  }
+  }))
 
   report.finishedAt = now().toISOString()
   report.ok = report.rejected.length === 0 && report.verifyFailures.length === 0 && report.missingFromArchive === 0
@@ -153,6 +179,10 @@ class AzureStore {
       if (p.contentLength !== size) throw new Error(`Existing object ${sha} has a different size`)
       return 'exists'
     }
+  }
+  async has(sha, size) {
+    try { return (await this.c.getBlockBlobClient(objectPath(sha)).getProperties()).contentLength === size }
+    catch (err) { if (err.statusCode === 404) return false; throw err }
   }
   async verifyObject(sha, size) {
     const buf = await this.c.getBlockBlobClient(objectPath(sha)).downloadToBuffer()
