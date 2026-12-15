@@ -3,6 +3,7 @@
 //   node run.js p1 [--sample 200]
 //   node run.js p2 --archive <blob path of retained TAR>
 //   node run.js p3 --archive <blob path of legacy TAR> [--live-copy 20]
+//   node run.js live-backfill [--dry-run] [--limit N] [--batch 1000] [--concurrency 16] [--container cdn-objects] [--manifest file]
 //
 // Environment (never printed):
 //   PILOT_BACKUP_CONNECTION_STRING  connection string for the backup account (gen7fuel)
@@ -14,6 +15,7 @@ const { PassThrough } = require('node:stream')
 const { BlobServiceClient } = require('@azure/storage-blob')
 const { AzureCliCredential } = require('@azure/identity')
 const { ingestArchive, AzureStore, sha256, key, objectPath } = require('./pilot')
+const { backfillLive, azureCopier } = require('./backfill')
 
 const args = process.argv.slice(2)
 const cmd = args[0]
@@ -34,7 +36,7 @@ function live() {
 async function liveIndex() {
   const c = live(); const out = []
   for await (const b of c.listBlobsFlat({ prefix: 'cdn/', includeMetadata: true })) {
-    out.push({ name: b.name, size: b.properties.contentLength, sha: b.metadata?.sha256 || null })
+    out.push({ name: b.name, size: b.properties.contentLength, sha: b.metadata?.sha256 || null, contentType: b.properties.contentType || null })
   }
   return out
 }
@@ -114,8 +116,29 @@ async function p3() {
   return { run: 'p3', liveCopyTest: copy, ...r }
 }
 
+async function liveBackfill() {
+  const container = opt('container', 'cdn-objects')
+  if (container === 'hub') throw new Error('Refusing to write into the source container')
+  const dest = backup().getContainerClient(container)
+  const props = await dest.getProperties()
+  if (props.blobPublicAccess) throw new Error('Destination container is not private')
+  const entries = await liveIndex()
+  if (opt('manifest')) require('node:fs').writeFileSync(opt('manifest'), JSON.stringify(entries.map(e => ({ name: e.name, size: e.size, sha: e.sha })), null, 1))
+  const dryRun = args.includes('--dry-run')
+  const sas = process.env.PILOT_LIVE_SAS
+  if (!dryRun && !sas) throw new Error('PILOT_LIVE_SAS not set')
+  const expiry = sas && /(?:^|&)se=([^&]+)/.exec(sas)
+  const deadline = expiry ? Date.parse(decodeURIComponent(expiry[1])) : null
+  const store = new AzureStore(dest)
+  const copier = azureCopier({ destContainer: dest, liveBase: `https://${LIVE_ACCOUNT}.blob.core.windows.net/hub`, sas })
+  const r = await backfillLive({ entries, copier, store, dryRun, deadline,
+    limit: Number(opt('limit', Infinity)), batchSize: Number(opt('batch', 1000)), concurrency: Number(opt('concurrency', 16)),
+    onBatch: b => console.error(`batch ${b.done}/${b.of} copied=${b.copied} existing=${b.alreadyStored} failed=${b.failed}`) })
+  return { run: 'live-backfill', container, ...r, noSha: r.noSha.length }
+}
+
 ;(async () => {
-  const fn = { p1, p2, p3 }[cmd]
+  const fn = { p1, p2, p3, 'live-backfill': liveBackfill }[cmd]
   if (!fn) { console.error('usage: node run.js p1|p2|p3 ...'); process.exit(2) }
   const out = await fn()
   // Report holds counts, names, hashes and byte totals only.
