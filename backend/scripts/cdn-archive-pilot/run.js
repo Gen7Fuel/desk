@@ -1,0 +1,124 @@
+'use strict'
+// CLI for the CDN archive pilot. Usage:
+//   node run.js p1 [--sample 200]
+//   node run.js p2 --archive <blob path of retained TAR>
+//   node run.js p3 --archive <blob path of legacy TAR> [--live-copy 20]
+//
+// Environment (never printed):
+//   PILOT_BACKUP_CONNECTION_STRING  connection string for the backup account (gen7fuel)
+//   PILOT_LIVE_ACCOUNT              live account name (default gen7erpmedia29b24248); read via `az login`
+//   PILOT_LIVE_SAS                  optional short-lived read SAS for the live container (used for server-side copy)
+// Writes only to container `cdn-pilot` (PILOT_CONTAINER). Source TARs are only read.
+const crypto = require('node:crypto')
+const { PassThrough } = require('node:stream')
+const { BlobServiceClient } = require('@azure/storage-blob')
+const { AzureCliCredential } = require('@azure/identity')
+const { ingestArchive, AzureStore, sha256, key, objectPath } = require('./pilot')
+
+const args = process.argv.slice(2)
+const cmd = args[0]
+const opt = (n, d) => { const i = args.indexOf(`--${n}`); return i > 0 ? args[i + 1] : d }
+
+const SOURCE_CONTAINER = 'hub'
+const PILOT_CONTAINER = process.env.PILOT_CONTAINER || 'cdn-pilot'
+const LIVE_ACCOUNT = process.env.PILOT_LIVE_ACCOUNT || 'gen7erpmedia29b24248'
+
+function backup() {
+  if (!process.env.PILOT_BACKUP_CONNECTION_STRING) throw new Error('PILOT_BACKUP_CONNECTION_STRING not set')
+  return BlobServiceClient.fromConnectionString(process.env.PILOT_BACKUP_CONNECTION_STRING)
+}
+function live() {
+  return new BlobServiceClient(`https://${LIVE_ACCOUNT}.blob.core.windows.net`, new AzureCliCredential()).getContainerClient('hub')
+}
+
+async function liveIndex() {
+  const c = live(); const out = []
+  for await (const b of c.listBlobsFlat({ prefix: 'cdn/', includeMetadata: true })) {
+    out.push({ name: b.name, size: b.properties.contentLength, sha: b.metadata?.sha256 || null })
+  }
+  return out
+}
+
+async function p1() {
+  const n = Number(opt('sample', 200))
+  const idx = (await liveIndex()).sort((a, b) => a.size - b.size || a.name.localeCompare(b.name))
+  const step = idx.length / n
+  const sample = Array.from({ length: n }, (_, i) => idx[Math.min(idx.length - 1, Math.floor(i * step))])
+  const c = live(); let match = 0; const bad = []; let bytes = 0
+  for (const s of sample) {
+    const buf = await c.getBlockBlobClient(s.name).downloadToBuffer()
+    bytes += buf.length
+    if (buf.length === s.size && s.sha && sha256(buf) === s.sha) match++; else bad.push({ name: s.name, reason: !s.sha ? 'no-recorded-sha' : 'mismatch' })
+  }
+  return { run: 'p1', liveBlobs: idx.length, sampled: sample.length, match, mismatches: bad, bytesRead: bytes, ok: bad.length === 0 }
+}
+
+async function readSidecar(src, tarPath) {
+  const j = JSON.parse((await src.getBlockBlobClient(tarPath.replace(/\.tar$/, '.json')).downloadToBuffer()).toString('utf8'))
+  return j
+}
+
+async function ingestFrom({ tarPath, expected, liveKeys, provenance }) {
+  const src = backup().getContainerClient(SOURCE_CONTAINER)
+  const blob = src.getBlockBlobClient(tarPath)
+  const props = await blob.getProperties()
+  const dl = await blob.download(0, undefined, { conditions: { ifMatch: props.etag } })
+  const hash = crypto.createHash('sha256'); let length = 0
+  const tee = new PassThrough()
+  dl.readableStreamBody.on('data', c => { hash.update(c); length += c.length })
+  dl.readableStreamBody.pipe(tee)
+  const store = new AzureStore(backup().getContainerClient(PILOT_CONTAINER))
+  const archiveId = tarPath.replace(/^cdn_backup\//, '').replace(/^(retained\/[^/]+\/)?(automated\/)?/, '').replace(/\.tar$/, '').replace(/\//g, '_')
+  const report = await ingestArchive({ tarStream: tee, archiveId, provenance, expected, liveKeys, store })
+  report.tar = { path: tarPath, etag: props.etag, length, sha256: hash.digest('hex') }
+  return report
+}
+
+async function p2() {
+  const tarPath = opt('archive')
+  const src = backup().getContainerClient(SOURCE_CONTAINER)
+  const sc = await readSidecar(src, tarPath)
+  const expected = new Map(sc.files.map(f => [f.name, f]))
+  const idx = await liveIndex()
+  const liveKeys = opt('no-live-skip') ? null : new Set(idx.filter(b => b.sha).map(b => key(b.sha, b.size)))
+  const r = await ingestFrom({ tarPath, expected, liveKeys, provenance: `daily:${tarPath.split('/').slice(-3, -1).join('/')}` })
+  r.tarMatchesSidecar = r.tar.sha256 === sc.sha256 && r.tar.length === sc.size
+  r.ok = r.ok && r.tarMatchesSidecar && r.entries === sc.files.length
+  return { run: 'p2', expectedEntries: sc.files.length, ...r }
+}
+
+async function p3() {
+  const tarPath = opt('archive')
+  const idx = await liveIndex()
+  const liveKeys = new Set(idx.filter(b => b.sha).map(b => key(b.sha, b.size)))
+  const r = opt('skip-ingest') ? { ok: true, skippedIngest: true } : await ingestFrom({ tarPath, expected: null, liveKeys, provenance: `legacy:${tarPath.split('/').pop().replace('.tar', '')}` })
+  // Server-side copy of N live objects into objects/ by checksum, to prove the production backfill path.
+  const n = Number(opt('live-copy', 20)); const copy = { attempted: 0, ok: 0, failed: [] }
+  if (n > 0) {
+    const store = backup().getContainerClient(PILOT_CONTAINER)
+    const sas = process.env.PILOT_LIVE_SAS
+    const token = sas ? null : (await new AzureCliCredential().getToken('https://storage.azure.com/.default')).token
+    const pick = idx.filter(b => b.sha).sort((a, b) => a.name.localeCompare(b.name)).filter((_, i) => i % Math.max(1, Math.floor(idx.length / n)) === 0).slice(0, n)
+    for (const b of pick) {
+      copy.attempted++
+      try {
+        const dst = store.getBlockBlobClient(objectPath(b.sha))
+        try { await dst.syncUploadFromURL(`https://${LIVE_ACCOUNT}.blob.core.windows.net/hub/${encodeURI(b.name)}${sas ? '?' + sas : ''}`, { ...(token ? { copySourceAuthorization: `Bearer ${token}` } : {}), conditions: { ifNoneMatch: '*' }, tier: 'Cool', metadata: { sha256: b.sha, provenance: 'live-copy-test' } }) }
+        catch (e) { if (e.statusCode !== 409 && e.statusCode !== 412) throw e }
+        const back = await dst.downloadToBuffer()
+        if (back.length === b.size && sha256(back) === b.sha) copy.ok++; else copy.failed.push({ name: b.name, reason: 'readback-mismatch' })
+      } catch (e) { copy.failed.push({ name: b.name, reason: String(e.code || e.statusCode || e.message).slice(0, 80) }) }
+    }
+  }
+  r.ok = r.ok && copy.failed.length === 0
+  return { run: 'p3', liveCopyTest: copy, ...r }
+}
+
+;(async () => {
+  const fn = { p1, p2, p3 }[cmd]
+  if (!fn) { console.error('usage: node run.js p1|p2|p3 ...'); process.exit(2) }
+  const out = await fn()
+  // Report holds counts, names, hashes and byte totals only.
+  console.log(JSON.stringify(out, (k, v) => (k === 'buf' ? undefined : v), 2))
+  process.exit(out.ok ? 0 : 1)
+})().catch(err => { console.error('FAILED:', err.code || err.statusCode || '', String(err.message).split('\n')[0].slice(0, 200)); process.exit(3) })
