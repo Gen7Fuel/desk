@@ -3,6 +3,8 @@
 //   node run.js p1 [--sample 200]
 //   node run.js p2 --archive <blob path of retained TAR>
 //   node run.js p3 --archive <blob path of legacy TAR> [--live-copy 20]
+//   node run.js verify-sample [--percent 5] [--container cdn-objects]   (read-only: re-hash stored objects)
+//   node run.js reconcile   (read-only: every verified-archive sidecar entry must be present in the stores)
 //   node run.js live-backfill [--dry-run] [--limit N] [--batch 1000] [--concurrency 16] [--container cdn-objects] [--manifest file]
 //
 // Environment (never printed):
@@ -137,8 +139,53 @@ async function liveBackfill() {
   return { run: 'live-backfill', container, ...r, noSha: r.noSha.length }
 }
 
+async function verifySample() {
+  const dest = backup().getContainerClient(opt('container', 'cdn-objects'))
+  const percent = Number(opt('percent', 5))
+  const byKey = new Map()
+  for (const e of await liveIndex()) if (e.sha) byKey.set(key(e.sha, e.size), e)
+  const objs = [...byKey.values()].sort((a, b) => a.sha.localeCompare(b.sha))
+  const n = Math.max(1, Math.round(objs.length * percent / 100)); const step = objs.length / n
+  const sample = Array.from({ length: n }, (_, i) => objs[Math.floor(i * step)])
+  const bad = []; let bytes = 0, i = 0
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    while (i < sample.length) {
+      const o = sample[i++]
+      try {
+        const buf = await dest.getBlockBlobClient(objectPath(o.sha)).downloadToBuffer(); bytes += buf.length
+        if (buf.length !== o.size || sha256(buf) !== o.sha) bad.push({ sha: o.sha, reason: 'mismatch' })
+      } catch (e) { bad.push({ sha: o.sha, reason: String(e.statusCode || e.code || e.message).slice(0, 60) }) }
+    }
+  }))
+  return { run: 'verify-sample', distinctObjects: objs.length, sampled: sample.length, bytesRead: bytes, mismatches: bad, ok: bad.length === 0 }
+}
+
+async function reconcile() {
+  const svc = backup()
+  const stored = new Set()
+  for (const name of [opt('container', 'cdn-objects'), PILOT_CONTAINER]) {
+    for await (const b of svc.getContainerClient(name).listBlobsFlat({ prefix: 'objects/' })) {
+      const sha = b.name.split('/').pop()
+      if (/^[0-9a-f]{64}$/.test(sha) ) stored.add(key(sha, b.properties.contentLength))
+    }
+  }
+  const src = svc.getContainerClient(SOURCE_CONTAINER)
+  const archives = []; let totalEntries = 0; const missingKeys = new Map()
+  for await (const b of src.listBlobsFlat({ prefix: 'cdn_backup/automated/' })) {
+    if (!/\/(daily|monthly)\/\d{4}-\d{2}-\d{2}\/[0-9a-f-]+\/cdn-\d{4}-\d{2}\.json$/.test(b.name)) continue
+    const j = JSON.parse((await src.getBlockBlobClient(b.name).downloadToBuffer()).toString('utf8'))
+    let miss = 0
+    for (const f of j.files) { totalEntries++; const k = key(f.sha256, f.size); if (!stored.has(k)) { miss++; if (!missingKeys.has(k)) missingKeys.set(k, f.name) } }
+    archives.push({ archive: b.name.replace('cdn_backup/automated/', '').replace(/\.json$/, ''), entries: j.files.length, missing: miss })
+  }
+  const withMissing = archives.filter(a => a.missing)
+  return { run: 'reconcile', storedObjects: stored.size, archives: archives.length, entries: totalEntries,
+    fullyCovered: archives.length - withMissing.length, archivesWithMissing: withMissing,
+    uniqueMissing: missingKeys.size, missingNames: [...missingKeys.values()].slice(0, 25), ok: missingKeys.size === 0 }
+}
+
 ;(async () => {
-  const fn = { p1, p2, p3, 'live-backfill': liveBackfill }[cmd]
+  const fn = { p1, p2, p3, 'live-backfill': liveBackfill, 'verify-sample': verifySample, reconcile }[cmd]
   if (!fn) { console.error('usage: node run.js p1|p2|p3 ...'); process.exit(2) }
   const out = await fn()
   // Report holds counts, names, hashes and byte totals only.
