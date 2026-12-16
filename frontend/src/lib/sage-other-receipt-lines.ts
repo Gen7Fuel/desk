@@ -15,6 +15,7 @@ export const NO_BANK_STATEMENT_SITES: ReadonlyArray<string> = [
 export const GST_GL_ACCOUNT = '20300'
 export const RST_GL_ACCOUNT = '20390'
 export const TILL_OVER_SHORT_GL_ACCOUNT = '55050'
+export const LOTTERY_GL_ACCOUNT = '20440'
 
 export interface ReceiptLine {
   glAccount: string
@@ -35,6 +36,7 @@ export interface ReceiptFigures {
   gst: number
   rst: number
   storeSales: number
+  lottery?: { sales: number; payout: number }
   safeDeposit: number
   nightDeposit: number
   gcRedemption: number
@@ -75,6 +77,7 @@ const cents = (n: number) => Math.round(n * 100)
 /** Lines in the order they appear on the entry; zero-value lines are left out. */
 export function buildReceiptLines(f: ReceiptFigures): Array<ReceiptLine> {
   const noBank = NO_BANK_STATEMENT_SITES.includes(f.site)
+  const lotterySales = Math.abs(f.lottery?.sales ?? 0)
   const lines: Array<ReceiptLine> = [
     { glAccount: '40010', amount: f.gblSales, description: 'GBL Sales' },
     { glAccount: '40010', amount: f.cashSales, description: 'Cash Sales' },
@@ -86,7 +89,25 @@ export function buildReceiptLines(f: ReceiptFigures): Array<ReceiptLine> {
     },
     { glAccount: GST_GL_ACCOUNT, amount: f.gst, description: 'GST' },
     { glAccount: RST_GL_ACCOUNT, amount: f.rst, description: 'RST' },
-    { glAccount: '40200', amount: f.storeSales, description: 'Store Sales' },
+    {
+      glAccount: '40200',
+      amount: f.storeSales - lotterySales,
+      description: 'Store Sales',
+    },
+    ...(f.lottery
+      ? [
+          {
+            glAccount: LOTTERY_GL_ACCOUNT,
+            amount: lotterySales,
+            description: 'Lotto Sales',
+          },
+          {
+            glAccount: LOTTERY_GL_ACCOUNT,
+            amount: -Math.abs(f.lottery.payout),
+            description: 'Lotto Payout',
+          },
+        ]
+      : []),
     {
       glAccount: '10011',
       amount: -f.safeDeposit,

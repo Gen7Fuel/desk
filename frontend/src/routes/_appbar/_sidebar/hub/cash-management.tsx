@@ -68,6 +68,9 @@ interface CashRecResponse {
       otherCoupons?: number
       gst?: number
       pst?: number
+      onlineLottoTotal?: number
+      instantLottTotal?: number
+      lottoPayout?: number
     }
     handheldDebit?: number
     unsettledPrepays?: number
@@ -501,6 +504,7 @@ function RouteComponent() {
         stationName: string
         site?: string
         sageEntityKey?: string
+        sellsLottery?: boolean
       }>
       const loc = locations.find((l) => (l.site ?? l.stationName) === site)
       if (!loc?.sageEntityKey)
@@ -523,6 +527,9 @@ function RouteComponent() {
         `${HUB}/api/cash-rec/entries?site=${encodeURIComponent(site)}&date=${encodeURIComponent(date)}`,
         { headers: { Authorization: `Bearer ${getExternalToken()}` } },
       )
+      if (!dayEntryRes.ok && loc.sellsLottery === true) {
+        throw new Error('Failed to fetch Hub daily entries for lottery totals')
+      }
       const dayEntry: CashRecResponse | null = dayEntryRes.ok
         ? ((await dayEntryRes.json()) as CashRecResponse)
         : null
@@ -635,6 +642,15 @@ function RouteComponent() {
         gst: d_gst,
         rst: d_rst,
         storeSales: d_itemSales,
+        lottery:
+          loc.sellsLottery === true
+            ? {
+                sales:
+                  rn(dayEntry?.cashSummary?.totals.onlineLottoTotal) +
+                  rn(dayEntry?.cashSummary?.totals.instantLottTotal),
+                payout: rn(dayEntry?.cashSummary?.totals.lottoPayout),
+              }
+            : undefined,
         safeDeposit: d_canadianCashCollected,
         nightDeposit: d_nightDeposit,
         gcRedemption: d_gcRedemption,
