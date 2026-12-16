@@ -6,6 +6,11 @@ import { Loader2 } from 'lucide-react'
 import { can, getExternalToken } from '@/lib/permissions'
 import { apiFetch } from '@/lib/api'
 import { getSageToken, resolveSiteEntity } from '@/lib/sage-site'
+import {
+  kardpollCustomerName,
+  matchesKardpollCustomer,
+  matchesPurchaseOrderCustomer,
+} from '@/lib/ar-customer-match'
 import { SitePicker } from '@/components/custom/SitePicker'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -201,26 +206,6 @@ async function fetchKardpollReports(
   if (!res.ok) throw new Error('Failed to fetch Kardpoll reports')
   const data: unknown = await res.json()
   return Array.isArray(data) ? (data as Array<KardpollReportDoc>) : []
-}
-
-// Kardpoll ar_rows store the customer as a leading numeric code plus the
-// name, e.g. "000325 GMR Construct" — strip the code before comparing.
-function kardpollCustomerName(raw: string): string {
-  return raw.replace(/^\d+\s*/, '').trim()
-}
-
-function matchesKardpollCustomer(
-  rawCustomer: string,
-  sageCustomerName: string,
-): boolean {
-  const stripped = kardpollCustomerName(rawCustomer).toLowerCase()
-  const sageName = sageCustomerName.trim().toLowerCase()
-  if (!stripped || !sageName) return false
-  return (
-    stripped === sageName ||
-    stripped.includes(sageName) ||
-    sageName.includes(stripped)
-  )
 }
 
 async function searchCustomers(
@@ -847,9 +832,7 @@ function CustomerInvoicePanel({
 
   const matchedPoLines: Array<InvoiceLineSource> = orders
     .filter(
-      (order) =>
-        order.customerName.trim().toLowerCase() ===
-        customer.name.trim().toLowerCase(),
+      (order) => matchesPurchaseOrderCustomer(order.customerName, customer.name),
     )
     .map((order) => ({
       key: order._id,
