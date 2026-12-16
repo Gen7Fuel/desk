@@ -71,6 +71,28 @@ describe('buildReceiptLines', () => {
     expect(r.find((l) => l[0] === '20300' || l[0] === '20390')).toBeUndefined()
   })
 
+  it.each([7.25, -7.25])(
+    'splits lottery sales out of Store Sales and posts a negative payout for %s',
+    (payout) => {
+      const r = rows({ ...base, lottery: { sales: 20.75, payout } })
+
+      expect(r).toContainEqual(['40200', 379.25, 'Store Sales'])
+      expect(r).toContainEqual(['40010', 1000, 'GBL Sales'])
+      expect(r.filter((line) => line[0] === '20440')).toEqual([
+        ['20440', 20.75, 'Lotto Sales'],
+        ['20440', -7.25, 'Lotto Payout'],
+      ])
+    },
+  )
+
+  it('omits lottery lines when the site does not sell lottery or the amounts are zero', () => {
+    const regular = rows(base)
+
+    expect(regular).toContainEqual(['40200', 400, 'Store Sales'])
+    expect(regular.some((line) => line[0] === '20440')).toBe(false)
+    expect(rows({ ...base, lottery: { sales: 0, payout: 0 } })).toEqual(regular)
+  })
+
   it('posts the safe, gift card, loyalty and AR lines as before', () => {
     const r = rows({
       ...base,
