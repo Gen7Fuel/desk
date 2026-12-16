@@ -92,6 +92,7 @@ export interface GvmSyncStatus {
   summary: {
     created: number
     updated: number
+    removed?: number
     gvmCards: number
     review: number
   } | null
