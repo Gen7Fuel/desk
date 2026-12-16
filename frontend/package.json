@@ -95,7 +95,7 @@
     "prettier": "^3.5.3",
     "shadcn": "^4.23.0",
     "typescript": "^5.7.2",
-    "vite": "~8.1.6",
+    "vite": "~8.1.7",
     "vitest": "^4.1.12",
     "web-vitals": "^5.1.0"
   }
