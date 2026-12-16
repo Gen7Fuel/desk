@@ -29,6 +29,8 @@ export function GvmSyncButton({ onFinished }: { onFinished: () => void }) {
   }, [state, jobId])
 
   const summary = status.data?.summary
+  const removed = summary?.removed
+  const removalMessage = removed === undefined ? '' : `${removed} removed, `
   const message = start.error
     ? start.error.message
     : status.isError
@@ -36,7 +38,7 @@ export function GvmSyncButton({ onFinished }: { onFinished: () => void }) {
       : state === 'failed'
         ? `Sync failed: ${status.data?.error ?? 'see the email report'}`
         : state === 'completed' && summary
-          ? `${summary.created} added, ${summary.updated} updated, ${summary.review} to review`
+          ? `${summary.created} added, ${summary.updated} updated, ${removalMessage}${summary.review} to review`
           : running
             ? 'Reading GVM…'
             : ''
@@ -50,6 +52,7 @@ export function GvmSyncButton({ onFinished }: { onFinished: () => void }) {
         size="sm"
         variant="outline"
         disabled={running}
+        title="Match the shared fleet list to GVM and remove cards missing from GVM"
         onClick={() => {
           setJobId(null)
           start.mutate()
