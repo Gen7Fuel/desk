@@ -18,6 +18,7 @@ import VendorTagDialog from '@/components/custom/VendorTagDialog'
 import { can, getTokenPayload } from '@/lib/permissions'
 import { createLog } from '@/lib/log-api'
 import { fetchVendorTags, vendorNameKey } from '@/lib/payable-vendor-tags'
+import { getPayablePaymentMethods } from '@/lib/payable-payment-methods'
 import {
   CASH_VENDOR_ID,
   buildPayableBillNumber,
@@ -72,6 +73,7 @@ const HUB = 'https://app.gen7fuel.com'
 const PAYMENT_METHOD_LABELS: Record<string, string> = {
   safe: 'Safe',
   till: 'Till',
+  bank: 'Bank',
   cheque: 'Cheque',
   on_account: 'On Account',
   other: 'Other',
@@ -867,7 +869,14 @@ function RouteComponent() {
                           id: payable._id,
                           field: 'paymentMethod',
                         })
-                        setEditValue(payable.paymentMethod)
+                        const methods = getPayablePaymentMethods(
+                          payable.vendorName,
+                        )
+                        setEditValue(
+                          methods.includes(payable.paymentMethod)
+                            ? payable.paymentMethod
+                            : '',
+                        )
                       }}
                     >
                       {editingCell?.id === payable._id &&
@@ -885,11 +894,16 @@ function RouteComponent() {
                           onBlur={() => setEditingCell(null)}
                           className="rounded border bg-background px-1 text-sm"
                         >
-                          <option value="safe">Safe</option>
-                          <option value="till">Till</option>
-                          <option value="cheque">Cheque</option>
-                          <option value="on_account">On Account</option>
-                          <option value="other">Other</option>
+                          <option value="" disabled hidden>
+                            Select payment method
+                          </option>
+                          {getPayablePaymentMethods(payable.vendorName).map(
+                            (method) => (
+                              <option key={method} value={method}>
+                                {PAYMENT_METHOD_LABELS[method]}
+                              </option>
+                            ),
+                          )}
                         </select>
                       ) : (
                         (PAYMENT_METHOD_LABELS[payable.paymentMethod] ??
