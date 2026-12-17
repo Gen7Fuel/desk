@@ -116,6 +116,57 @@ export async function getGvmSync(jobId: string): Promise<GvmSyncStatus> {
   return res.json()
 }
 
+export type GvmCardStatus = 'active' | 'inactive'
+
+export interface GvmCardStatusChange {
+  requestId: string
+  requestedStatus: GvmCardStatus
+  state: 'queued' | 'running' | 'verified' | 'needs_verification' | 'failed'
+  requestedAt: string
+  verifiedAt?: string
+  observedStatus?: GvmCardStatus
+  message?: string
+}
+
+async function readGvmCardStatusResponse(
+  response: Response,
+): Promise<GvmCardStatusChange | null> {
+  if (response.status === 401 || response.status === 403) {
+    throw new Error('TheHub denied access to GVM card status.')
+  }
+  if (response.status === 409) {
+    throw new Error('The card status request changed. Check the latest result.')
+  }
+  if (!response.ok) throw new Error('Could not complete the GVM status request.')
+  const body: { change: GvmCardStatusChange | null } = await response.json()
+  return body.change
+}
+
+function gvmCardStatusPath(id: string) {
+  return `/api/gvm-cards/${encodeURIComponent(id)}/status`
+}
+
+export async function getGvmCardStatus(id: string) {
+  return readGvmCardStatusResponse(
+    await hubFetch(gvmCardStatusPath(id), { cache: 'no-store' }),
+  )
+}
+
+export async function changeGvmCardStatus(id: string, status: GvmCardStatus) {
+  return readGvmCardStatusResponse(
+    await hubFetch(gvmCardStatusPath(id), {
+      method: 'POST',
+      body: JSON.stringify({ status }),
+    }),
+  )
+}
+
+export async function verifyGvmCardStatus(id: string) {
+  return readGvmCardStatusResponse(
+    await hubFetch(`${gvmCardStatusPath(id)}/verify`, { method: 'POST' }),
+  )
+}
+
 export async function getHubLocations(): Promise<
   Array<{ stationName: string; site?: string }>
 > {
