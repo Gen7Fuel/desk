@@ -122,6 +122,7 @@ async function configureAzureCors() {
 connectToMongo().then(() => {
   require('./apps/pos-reports/pos-reports.service').startImporter()
   configureAzureCors()
+  require('./apps/fleet-applications/fleet-application.mailbox').startPoller()
   createApiServer(app).listen(port, () => {
     console.log(`API listening on port ${port}`)
   })

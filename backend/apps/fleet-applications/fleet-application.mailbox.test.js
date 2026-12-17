@@ -103,3 +103,17 @@ describe('mailbox status', () => {
     expect(explainFailure(new Error('network down'))).toBe('network down')
   })
 })
+
+describe('app wiring', () => {
+  const fs = require('fs')
+  const path = require('path')
+  const indexSource = fs.readFileSync(path.join(__dirname, '../../index.js'), 'utf8')
+
+  it('starts the mailbox check when the server starts', () => {
+    expect(indexSource).toMatch(/fleet-application\.mailbox'\)\.startPoller\(\)/)
+  })
+
+  it('mounts the fleet applications routes', () => {
+    expect(indexSource).toMatch(/apiRouter\.use\(fleetApplicationRoutes\)/)
+  })
+})
