@@ -30,6 +30,7 @@ const academyVideoRoutes = require('./apps/academy/video.routes')
 const narrativeRoutes = require('./apps/narrative/narrative.routes')
 const fleetCardRoutes = require('./apps/fleet-cards/fleet-card.routes')
 const projectRoutes = require('./apps/projects/projects.routes')
+const fleetApplicationRoutes = require('./apps/fleet-applications/fleet-application.routes')
 
 const app = express()
 const port = 5000
@@ -76,6 +77,7 @@ apiRouter.use('/academy', academyVideoRoutes)
 apiRouter.use(narrativeRoutes)
 apiRouter.use(fleetCardRoutes)
 apiRouter.use(projectRoutes)
+apiRouter.use(fleetApplicationRoutes)
 
 app.use('/api', apiRouter)
 

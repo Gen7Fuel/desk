@@ -43,6 +43,7 @@ import { Route as AppbarSidebarHubArPaidReportRouteImport } from './routes/_appb
 import { Route as AppbarSidebarHubCashManagementRouteImport } from './routes/_appbar/_sidebar/hub/cash-management'
 import { Route as AppbarSidebarHubCashRecRouteImport } from './routes/_appbar/_sidebar/hub/cash-rec'
 import { Route as AppbarSidebarHubCdnRouteImport } from './routes/_appbar/_sidebar/hub/cdn'
+import { Route as AppbarSidebarHubFleetApplicationsRouteImport } from './routes/_appbar/_sidebar/hub/fleet-applications'
 import { Route as AppbarSidebarHubFleetCardComplianceRouteImport } from './routes/_appbar/_sidebar/hub/fleet-card-compliance'
 import { Route as AppbarSidebarHubFleetCardsRouteImport } from './routes/_appbar/_sidebar/hub/fleet-cards'
 import { Route as AppbarSidebarHubFleetCustomersRouteImport } from './routes/_appbar/_sidebar/hub/fleet-customers'
@@ -258,6 +259,12 @@ const AppbarSidebarHubCdnRoute = AppbarSidebarHubCdnRouteImport.update({
   path: '/cdn',
   getParentRoute: () => AppbarSidebarHubRoute,
 } as any)
+const AppbarSidebarHubFleetApplicationsRoute =
+  AppbarSidebarHubFleetApplicationsRouteImport.update({
+    id: '/fleet-applications',
+    path: '/fleet-applications',
+    getParentRoute: () => AppbarSidebarHubRoute,
+  } as any)
 const AppbarSidebarHubFleetCardComplianceRoute =
   AppbarSidebarHubFleetCardComplianceRouteImport.update({
     id: '/fleet-card-compliance',
@@ -495,6 +502,7 @@ export interface FileRoutesByFullPath {
   '/hub/cash-management': typeof AppbarSidebarHubCashManagementRoute
   '/hub/cash-rec': typeof AppbarSidebarHubCashRecRoute
   '/hub/cdn': typeof AppbarSidebarHubCdnRoute
+  '/hub/fleet-applications': typeof AppbarSidebarHubFleetApplicationsRoute
   '/hub/fleet-card-compliance': typeof AppbarSidebarHubFleetCardComplianceRoute
   '/hub/fleet-cards': typeof AppbarSidebarHubFleetCardsRoute
   '/hub/fleet-customers': typeof AppbarSidebarHubFleetCustomersRoute
@@ -556,6 +564,7 @@ export interface FileRoutesByTo {
   '/hub/cash-management': typeof AppbarSidebarHubCashManagementRoute
   '/hub/cash-rec': typeof AppbarSidebarHubCashRecRoute
   '/hub/cdn': typeof AppbarSidebarHubCdnRoute
+  '/hub/fleet-applications': typeof AppbarSidebarHubFleetApplicationsRoute
   '/hub/fleet-card-compliance': typeof AppbarSidebarHubFleetCardComplianceRoute
   '/hub/fleet-cards': typeof AppbarSidebarHubFleetCardsRoute
   '/hub/fleet-customers': typeof AppbarSidebarHubFleetCustomersRoute
@@ -627,6 +636,7 @@ export interface FileRoutesById {
   '/_appbar/_sidebar/hub/cash-management': typeof AppbarSidebarHubCashManagementRoute
   '/_appbar/_sidebar/hub/cash-rec': typeof AppbarSidebarHubCashRecRoute
   '/_appbar/_sidebar/hub/cdn': typeof AppbarSidebarHubCdnRoute
+  '/_appbar/_sidebar/hub/fleet-applications': typeof AppbarSidebarHubFleetApplicationsRoute
   '/_appbar/_sidebar/hub/fleet-card-compliance': typeof AppbarSidebarHubFleetCardComplianceRoute
   '/_appbar/_sidebar/hub/fleet-cards': typeof AppbarSidebarHubFleetCardsRoute
   '/_appbar/_sidebar/hub/fleet-customers': typeof AppbarSidebarHubFleetCustomersRoute
@@ -694,6 +704,7 @@ export interface FileRouteTypes {
     | '/hub/cash-management'
     | '/hub/cash-rec'
     | '/hub/cdn'
+    | '/hub/fleet-applications'
     | '/hub/fleet-card-compliance'
     | '/hub/fleet-cards'
     | '/hub/fleet-customers'
@@ -755,6 +766,7 @@ export interface FileRouteTypes {
     | '/hub/cash-management'
     | '/hub/cash-rec'
     | '/hub/cdn'
+    | '/hub/fleet-applications'
     | '/hub/fleet-card-compliance'
     | '/hub/fleet-cards'
     | '/hub/fleet-customers'
@@ -825,6 +837,7 @@ export interface FileRouteTypes {
     | '/_appbar/_sidebar/hub/cash-management'
     | '/_appbar/_sidebar/hub/cash-rec'
     | '/_appbar/_sidebar/hub/cdn'
+    | '/_appbar/_sidebar/hub/fleet-applications'
     | '/_appbar/_sidebar/hub/fleet-card-compliance'
     | '/_appbar/_sidebar/hub/fleet-cards'
     | '/_appbar/_sidebar/hub/fleet-customers'
@@ -1105,6 +1118,13 @@ declare module '@tanstack/react-router' {
       path: '/cdn'
       fullPath: '/hub/cdn'
       preLoaderRoute: typeof AppbarSidebarHubCdnRouteImport
+      parentRoute: typeof AppbarSidebarHubRoute
+    }
+    '/_appbar/_sidebar/hub/fleet-applications': {
+      id: '/_appbar/_sidebar/hub/fleet-applications'
+      path: '/fleet-applications'
+      fullPath: '/hub/fleet-applications'
+      preLoaderRoute: typeof AppbarSidebarHubFleetApplicationsRouteImport
       parentRoute: typeof AppbarSidebarHubRoute
     }
     '/_appbar/_sidebar/hub/fleet-card-compliance': {
@@ -1561,6 +1581,7 @@ interface AppbarSidebarHubRouteChildren {
   AppbarSidebarHubCashManagementRoute: typeof AppbarSidebarHubCashManagementRoute
   AppbarSidebarHubCashRecRoute: typeof AppbarSidebarHubCashRecRoute
   AppbarSidebarHubCdnRoute: typeof AppbarSidebarHubCdnRoute
+  AppbarSidebarHubFleetApplicationsRoute: typeof AppbarSidebarHubFleetApplicationsRoute
   AppbarSidebarHubFleetCardComplianceRoute: typeof AppbarSidebarHubFleetCardComplianceRoute
   AppbarSidebarHubFleetCardsRoute: typeof AppbarSidebarHubFleetCardsRoute
   AppbarSidebarHubFleetCustomersRoute: typeof AppbarSidebarHubFleetCustomersRoute
@@ -1578,6 +1599,8 @@ const AppbarSidebarHubRouteChildren: AppbarSidebarHubRouteChildren = {
   AppbarSidebarHubCashManagementRoute: AppbarSidebarHubCashManagementRoute,
   AppbarSidebarHubCashRecRoute: AppbarSidebarHubCashRecRoute,
   AppbarSidebarHubCdnRoute: AppbarSidebarHubCdnRoute,
+  AppbarSidebarHubFleetApplicationsRoute:
+    AppbarSidebarHubFleetApplicationsRoute,
   AppbarSidebarHubFleetCardComplianceRoute:
     AppbarSidebarHubFleetCardComplianceRoute,
   AppbarSidebarHubFleetCardsRoute: AppbarSidebarHubFleetCardsRoute,

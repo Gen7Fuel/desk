@@ -53,6 +53,11 @@ const sidebarLinks: Record<
       permission: 'hub.fleetCustomers',
     },
     {
+      label: 'Fleet Applications',
+      path: '/hub/fleet-applications',
+      permission: 'hub.fleetApplications',
+    },
+    {
       label: 'AR Customers',
       path: '/hub/ar-customers',
       permission: 'hub.arCustomers',
