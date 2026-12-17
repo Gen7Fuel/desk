@@ -19,6 +19,18 @@ const FleetApplicationSchema = new mongoose.Schema(
     extraFields: [{ _id: false, label: String, value: String }],
     warnings: { type: [String], default: [] },
 
+    // Set when Approve creates (or links) the customer in Sage Intacct.
+    sageCustomerId: { type: String, default: '' },
+    sageCustomerKey: { type: String, default: '' },
+    sageCustomerCreatedAt: { type: Date, default: null },
+
+    // When each decision email was sent. A value means it must never be sent again.
+    emailsSent: {
+      approved: { type: Date, default: null },
+      declined: { type: Date, default: null },
+      extended: { type: Date, default: null },
+    },
+
     status: { type: String, enum: ['new', 'approved', 'rejected'], default: 'new' },
     notes: { type: String, default: '' },
     reviewedBy: { type: String, default: '' },
