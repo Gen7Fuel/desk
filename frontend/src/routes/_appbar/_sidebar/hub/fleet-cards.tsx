@@ -17,6 +17,7 @@ import { getArCustomers } from '@/lib/ar-customer-api'
 import { can } from '@/lib/permissions'
 import { existingCardChanges } from '@/lib/fleet-card-import'
 import { GvmSyncButton } from '@/components/custom/GvmSyncButton'
+import { GvmCardStatusDialog } from '@/components/custom/GvmCardStatusDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -104,6 +105,7 @@ function CardForm({
   onCancel,
   title,
   description,
+  localStatus = false,
 }: {
   initial: FormState
   onSubmit: (data: FormState) => void
@@ -111,6 +113,7 @@ function CardForm({
   onCancel: () => void
   title: string
   description?: string
+  localStatus?: boolean
 }) {
   const [form, setForm] = useState<FormState>(initial)
   const [acOpen, setAcOpen] = useState(false)
@@ -267,7 +270,7 @@ function CardForm({
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="status">Status</Label>
+          <Label htmlFor="status">{localStatus ? 'TheHub status' : 'Status'}</Label>
           <Select value={form.status} onValueChange={(v) => set('status', v)}>
             <SelectTrigger id="status">
               <SelectValue />
@@ -280,6 +283,9 @@ function CardForm({
               ))}
             </SelectContent>
           </Select>
+          {localStatus && (
+            <p className="text-xs text-muted-foreground">Use GVM status to change the card in GVM.</p>
+          )}
         </div>
 
         <div className="sm:col-span-2 space-y-1.5">
@@ -388,6 +394,7 @@ function RouteComponent() {
   const { account: accountFilter, site: siteFilter } = Route.useSearch()
   const [createOpen, setCreateOpen] = useState(false)
   const [editCard, setEditCard] = useState<FleetCard | null>(null)
+  const [gvmStatusCardId, setGvmStatusCardId] = useState<string | null>(null)
   const [deleteCard, setDeleteCard] = useState<FleetCard | null>(null)
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(null)
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
@@ -416,6 +423,7 @@ function RouteComponent() {
     queryKey: ['fleet-cards'],
     queryFn: getFleetCards,
   })
+  const gvmStatusCard = cards.find((card) => card._id === gvmStatusCardId)
 
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: ['fleet-cards'] })
@@ -652,13 +660,22 @@ function RouteComponent() {
                 <TableCell>
                   <div className="flex items-center gap-1">
                     {can('hub.fleetCards', 'update') && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setEditCard(card)}
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </Button>
+                      <>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setGvmStatusCardId(card._id)}
+                        >
+                          GVM status
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setEditCard(card)}
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                      </>
                     )}
                     {can('hub.fleetCards', 'delete') && (
                       <Button
@@ -849,6 +866,14 @@ function RouteComponent() {
         </DialogPortal>
       </Dialog>
 
+      {gvmStatusCard && (
+        <GvmCardStatusDialog
+          key={gvmStatusCard._id}
+          card={gvmStatusCard}
+          onClose={() => setGvmStatusCardId(null)}
+        />
+      )}
+
       {/* Edit dialog */}
       <Dialog
         open={!!editCard}
@@ -862,6 +887,7 @@ function RouteComponent() {
             {editCard && (
               <CardForm
                 title="Edit Fleet Card"
+                localStatus
                 initial={{
                   fleetCardNumber: formatCardNumber(editCard.fleetCardNumber),
                   customerName: editCard.customerName,
@@ -874,8 +900,11 @@ function RouteComponent() {
                 }}
                 isPending={updateMutation.isPending}
                 onCancel={() => setEditCard(null)}
-                onSubmit={(data) =>
-                  updateMutation.mutate({ id: editCard._id, data })
+                onSubmit={({ status, ...data }) =>
+                  updateMutation.mutate({
+                    id: editCard._id,
+                    data: status === editCard.status ? data : { ...data, status },
+                  })
                 }
               />
             )}
