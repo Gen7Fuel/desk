@@ -2,12 +2,11 @@ import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
 import { Workbook } from 'exceljs'
 import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Pencil, Plus, Trash2, Upload } from 'lucide-react'
+import { Pencil, Upload } from 'lucide-react'
 import type { FleetCard, FleetCardStatus } from '@/lib/fleet-card-api'
 import {
   FLEET_CARD_STATUSES,
   createFleetCard,
-  deleteFleetCard,
   formatCardNumber,
   getFleetCards,
   getHubLocations,
@@ -270,7 +269,9 @@ function CardForm({
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="status">{localStatus ? 'TheHub status' : 'Status'}</Label>
+          <Label htmlFor="status">
+            {localStatus ? 'TheHub status' : 'Status'}
+          </Label>
           <Select value={form.status} onValueChange={(v) => set('status', v)}>
             <SelectTrigger id="status">
               <SelectValue />
@@ -284,7 +285,9 @@ function CardForm({
             </SelectContent>
           </Select>
           {localStatus && (
-            <p className="text-xs text-muted-foreground">Use GVM status to change the card in GVM.</p>
+            <p className="text-xs text-muted-foreground">
+              Use GVM status to change the card in GVM.
+            </p>
           )}
         </div>
 
@@ -392,10 +395,8 @@ function RouteComponent() {
   const queryClient = useQueryClient()
   const navigate = useNavigate({ from: '/hub/fleet-cards' })
   const { account: accountFilter, site: siteFilter } = Route.useSearch()
-  const [createOpen, setCreateOpen] = useState(false)
   const [editCard, setEditCard] = useState<FleetCard | null>(null)
   const [gvmStatusCardId, setGvmStatusCardId] = useState<string | null>(null)
-  const [deleteCard, setDeleteCard] = useState<FleetCard | null>(null)
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(null)
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const [importPending, setImportPending] = useState(false)
@@ -462,16 +463,6 @@ function RouteComponent() {
     .filter((c) => !accountFilter || c.customerName === accountFilter)
     .filter((c) => !siteFilter || c.site === siteFilter)
 
-  const createMutation = useMutation({
-    mutationFn: createFleetCard,
-    onSuccess: () => {
-      invalidate()
-      setCreateOpen(false)
-    },
-    onError: (err) =>
-      alert(err instanceof Error ? err.message : 'Failed to create'),
-  })
-
   const updateMutation = useMutation({
     mutationFn: ({
       id,
@@ -486,16 +477,6 @@ function RouteComponent() {
     },
     onError: (err) =>
       alert(err instanceof Error ? err.message : 'Failed to update'),
-  })
-
-  const deleteMutation = useMutation({
-    mutationFn: (id: string) => deleteFleetCard(id),
-    onSuccess: () => {
-      invalidate()
-      setDeleteCard(null)
-    },
-    onError: (err) =>
-      alert(err instanceof Error ? err.message : 'Failed to delete'),
   })
 
   return (
@@ -560,10 +541,6 @@ function RouteComponent() {
             >
               <Upload className="h-4 w-4" />
               Import
-            </Button>
-            <Button size="sm" onClick={() => setCreateOpen(true)}>
-              <Plus className="h-4 w-4" />
-              Add Card
             </Button>
           </div>
         )}
@@ -676,15 +653,6 @@ function RouteComponent() {
                           <Pencil className="h-4 w-4" />
                         </Button>
                       </>
-                    )}
-                    {can('hub.fleetCards', 'delete') && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setDeleteCard(card)}
-                      >
-                        <Trash2 className="h-4 w-4 text-destructive" />
-                      </Button>
                     )}
                   </div>
                 </TableCell>
@@ -850,22 +818,6 @@ function RouteComponent() {
         </DialogPortal>
       </Dialog>
 
-      {/* Create dialog */}
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogPortal>
-          <DialogOverlay className="fixed inset-0 z-50 bg-black/50" />
-          <DialogContent className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 max-w-lg w-full rounded-lg border bg-background p-6 shadow-lg">
-            <CardForm
-              title="Add Fleet Card"
-              initial={EMPTY_FORM}
-              isPending={createMutation.isPending}
-              onCancel={() => setCreateOpen(false)}
-              onSubmit={(data) => createMutation.mutate(data)}
-            />
-          </DialogContent>
-        </DialogPortal>
-      </Dialog>
-
       {gvmStatusCard && (
         <GvmCardStatusDialog
           key={gvmStatusCard._id}
@@ -903,55 +855,12 @@ function RouteComponent() {
                 onSubmit={({ status, ...data }) =>
                   updateMutation.mutate({
                     id: editCard._id,
-                    data: status === editCard.status ? data : { ...data, status },
+                    data:
+                      status === editCard.status ? data : { ...data, status },
                   })
                 }
               />
             )}
-          </DialogContent>
-        </DialogPortal>
-      </Dialog>
-
-      {/* Delete confirm dialog */}
-      <Dialog
-        open={!!deleteCard}
-        onOpenChange={(open) => {
-          if (!open) setDeleteCard(null)
-        }}
-      >
-        <DialogPortal>
-          <DialogOverlay className="fixed inset-0 z-50 bg-black/50" />
-          <DialogContent className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 max-w-sm w-full space-y-4 rounded-lg border bg-background p-6 shadow-lg">
-            <DialogHeader>
-              <DialogTitle>Delete Fleet Card?</DialogTitle>
-              <DialogDescription>
-                This will permanently delete the card{' '}
-                <strong className="font-mono">
-                  {deleteCard
-                    ? formatCardNumber(deleteCard.fleetCardNumber)
-                    : ''}
-                </strong>{' '}
-                assigned to <strong>{deleteCard?.driverName}</strong>. This
-                action cannot be undone.
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <DialogClose asChild>
-                <Button variant="ghost" size="sm">
-                  Cancel
-                </Button>
-              </DialogClose>
-              <Button
-                variant="destructive"
-                size="sm"
-                disabled={deleteMutation.isPending}
-                onClick={() => {
-                  if (deleteCard) deleteMutation.mutate(deleteCard._id)
-                }}
-              >
-                {deleteMutation.isPending ? 'Deleting…' : 'Delete'}
-              </Button>
-            </DialogFooter>
           </DialogContent>
         </DialogPortal>
       </Dialog>

@@ -1,6 +1,14 @@
 import { apiFetch } from './api'
 
-export type FleetApplicationStatus = 'new' | 'approved' | 'rejected'
+export type FleetApplicationStatus =
+  | 'new'
+  | 'extended'
+  | 'approved'
+  | 'declined'
+  // Older applications recorded before decisions sent emails.
+  | 'rejected'
+
+export type FleetApplicationDecision = 'approve' | 'extend' | 'decline'
 
 export interface FleetApplication {
   _id: string
@@ -20,6 +28,16 @@ export interface FleetApplication {
   notes: string
   reviewedBy: string
   reviewedAt: string | null
+  sageCustomerId: string
+  address: string
+  province: string
+  csoCustomerNumber: string
+  csoCreatedAt: string | null
+  emailsSent: {
+    approved: string | null
+    declined: string | null
+    extended: string | null
+  }
 }
 
 export const FLEET_APPLICATION_STATUS_LABELS: Record<
@@ -27,13 +45,13 @@ export const FLEET_APPLICATION_STATUS_LABELS: Record<
   string
 > = {
   new: 'New',
+  extended: 'Extended',
   approved: 'Approved',
-  rejected: 'Rejected',
+  declined: 'Declined',
+  rejected: 'Declined',
 }
 
-export async function getFleetApplications(): Promise<
-  Array<FleetApplication>
-> {
+export async function getFleetApplications(): Promise<Array<FleetApplication>> {
   const res = await apiFetch('/api/fleet-applications')
   if (!res.ok) throw new Error('Failed to load fleet applications')
   return res.json()
@@ -41,7 +59,7 @@ export async function getFleetApplications(): Promise<
 
 export async function updateFleetApplication(
   id: string,
-  data: { status?: FleetApplicationStatus; notes?: string },
+  data: { notes: string },
 ): Promise<FleetApplication> {
   const res = await apiFetch(`/api/fleet-applications/${id}`, {
     method: 'PATCH',
@@ -54,6 +72,71 @@ export async function updateFleetApplication(
     )
   }
   return body
+}
+
+export interface ExistingSageCustomer {
+  id: string
+  name: string
+  status: string
+}
+
+export class DecisionError extends Error {
+  code?: string
+  existing?: Array<ExistingSageCustomer>
+  sageCustomerId?: string
+}
+
+// Names must match entries in CStoreOffice's State list.
+export const PROVINCES = [
+  'Alberta',
+  'British Columbia',
+  'Manitoba',
+  'New Brunswick',
+  'Newfoundland and Labrador',
+  'Northwest Territories',
+  'Nova Scotia',
+  'Nunavut',
+  'Ontario',
+  'Prince Edward Island',
+  'Quebec',
+  'Saskatchewan',
+  'Yukon',
+] as const
+
+export async function decideFleetApplication(
+  id: string,
+  decision: FleetApplicationDecision,
+  options: { linkExisting?: boolean; address?: string; province?: string } = {},
+): Promise<FleetApplication> {
+  const res = await apiFetch(`/api/fleet-applications/${id}/decision`, {
+    method: 'POST',
+    body: JSON.stringify({
+      decision,
+      linkExisting: options.linkExisting === true,
+      address: options.address ?? '',
+      province: options.province ?? '',
+    }),
+  })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    const failure = new DecisionError(
+      (body as { error?: string }).error ??
+        'The decision could not be completed.',
+    )
+    Object.assign(failure, {
+      code: (body as { code?: string }).code,
+      existing: (body as { existing?: Array<ExistingSageCustomer> }).existing,
+      sageCustomerId: (body as { sageCustomerId?: string }).sageCustomerId,
+    })
+    throw failure
+  }
+  return body as FleetApplication
+}
+
+export function effectiveStatus(
+  app: Pick<FleetApplication, 'status'>,
+): Exclude<FleetApplicationStatus, 'rejected'> {
+  return app.status === 'rejected' ? 'declined' : app.status
 }
 
 export function firstNationsText(app: FleetApplication): string {

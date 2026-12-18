@@ -137,7 +137,8 @@ async function readGvmCardStatusResponse(
   if (response.status === 409) {
     throw new Error('The card status request changed. Check the latest result.')
   }
-  if (!response.ok) throw new Error('Could not complete the GVM status request.')
+  if (!response.ok)
+    throw new Error('Could not complete the GVM status request.')
   const body: { change: GvmCardStatusChange | null } = await response.json()
   return body.change
 }
@@ -173,14 +174,4 @@ export async function getHubLocations(): Promise<
   const res = await hubFetch('/api/locations')
   if (!res.ok) throw new Error('Failed to fetch locations')
   return res.json()
-}
-
-export async function deleteFleetCard(id: string): Promise<void> {
-  const res = await hubFetch(`/api/fleet/${id}`, { method: 'DELETE' })
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}))
-    throw new Error(
-      (body as { message?: string }).message ?? 'Failed to delete fleet card',
-    )
-  }
 }

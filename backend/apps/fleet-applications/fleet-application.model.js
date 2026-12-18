@@ -19,7 +19,29 @@ const FleetApplicationSchema = new mongoose.Schema(
     extraFields: [{ _id: false, label: String, value: String }],
     warnings: { type: [String], default: [] },
 
-    status: { type: String, enum: ['new', 'approved', 'rejected'], default: 'new' },
+    // Set when Approve creates (or links) the customer in Sage Intacct.
+    sageCustomerId: { type: String, default: '' },
+    sageCustomerKey: { type: String, default: '' },
+    sageCustomerCreatedAt: { type: Date, default: null },
+
+    // Typed by AR in the Approve modal (the Wix form does not collect them);
+    // needed to create the customer in CStoreOffice.
+    address: { type: String, default: '' },
+    province: { type: String, default: '' },
+    // Set when Hub has created the customer in CStoreOffice (customer # = digits of the Sage id).
+    csoCustomerNumber: { type: String, default: '' },
+    csoCreatedAt: { type: Date, default: null },
+
+    // When each decision email was sent. A value means it must never be sent again.
+    emailsSent: {
+      approved: { type: Date, default: null },
+      declined: { type: Date, default: null },
+      extended: { type: Date, default: null },
+    },
+
+    status: { type: String, enum: ['new', 'extended', 'approved', 'declined'], default: 'new' },
+    // Held briefly while a decision runs, so a double click cannot run it twice.
+    decisionLockedAt: { type: Date, default: null },
     notes: { type: String, default: '' },
     reviewedBy: { type: String, default: '' },
     reviewedAt: { type: Date, default: null },

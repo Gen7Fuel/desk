@@ -1,12 +1,17 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type {
+  DecisionError,
   FleetApplication,
+  FleetApplicationDecision,
   FleetApplicationStatus,
   MailboxStatus,
 } from '@/lib/fleet-application-api'
 import {
   FLEET_APPLICATION_STATUS_LABELS,
+  PROVINCES,
+  decideFleetApplication,
+  effectiveStatus,
   firstNationsText,
   getFleetApplications,
   getMailboxStatus,
@@ -25,6 +30,8 @@ import {
   DialogPortal,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import {
   Table,
@@ -37,15 +44,41 @@ import {
 
 const FILTERS: Array<FleetApplicationStatus | 'all'> = [
   'new',
+  'extended',
   'approved',
-  'rejected',
+  'declined',
   'all',
 ]
 
 const STATUS_STYLE: Record<FleetApplicationStatus, string> = {
   new: 'bg-blue-100 text-blue-800',
+  extended: 'bg-amber-100 text-amber-800',
   approved: 'bg-green-100 text-green-800',
+  declined: 'bg-gray-100 text-gray-600',
   rejected: 'bg-gray-100 text-gray-600',
+}
+
+const MAILBOX_ADDRESS = 'ar@gen7fuel.com'
+
+const DECISION_COPY: Record<
+  FleetApplicationDecision,
+  { title: string; confirm: string; email: string }
+> = {
+  approve: {
+    title: 'Approve application',
+    confirm: 'Yes, approve',
+    email: 'approval',
+  },
+  extend: {
+    title: 'Extend application',
+    confirm: 'Yes, extend',
+    email: 'extension',
+  },
+  decline: {
+    title: 'Decline application',
+    confirm: 'Yes, decline',
+    email: 'decline',
+  },
 }
 
 function formatDate(value: string): string {
@@ -77,7 +110,10 @@ function MailboxStatusLine() {
   )
 }
 
-function describeMailbox(status: MailboxStatus): { tone: string; text: string } {
+function describeMailbox(status: MailboxStatus): {
+  tone: string
+  text: string
+} {
   if (!status.configured) {
     return {
       tone: 'text-amber-700',
@@ -154,6 +190,18 @@ function ApplicationDialog({
         {application.extraFields.map((f) => (
           <Detail key={f.label} label={f.label} value={f.value} />
         ))}
+        {application.sageCustomerId && (
+          <Detail label="Sage customer" value={application.sageCustomerId} />
+        )}
+        {Object.entries(application.emailsSent)
+          .filter(([, sentAt]) => sentAt)
+          .map(([kind, sentAt]) => (
+            <Detail
+              key={kind}
+              label={`Email sent (${kind})`}
+              value={formatDate(sentAt as string)}
+            />
+          ))}
         {application.reviewedBy && (
           <Detail
             label="Reviewed"
@@ -204,8 +252,190 @@ function ApplicationDialog({
   )
 }
 
-export function FleetApplicationsPanel() {
+function DecisionDialog({
+  application,
+  kind,
+  onClose,
+}: {
+  application: FleetApplication
+  kind: FleetApplicationDecision
+  onClose: () => void
+}) {
   const queryClient = useQueryClient()
+  const copy = DECISION_COPY[kind]
+  const [failure, setFailure] = useState<DecisionError | null>(null)
+  const [address, setAddress] = useState(application.address)
+  const [province, setProvince] = useState(application.province)
+  // AR types these for CStoreOffice; not needed once that customer exists.
+  const needsAddress = kind === 'approve' && !application.csoCreatedAt
+  const addressMissing = needsAddress && (!address.trim() || !province)
+
+  const run = useMutation({
+    mutationFn: (linkExisting: boolean) =>
+      decideFleetApplication(application._id, kind, {
+        linkExisting,
+        address,
+        province,
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['fleet-applications'] })
+      onClose()
+    },
+    onError: (err) => {
+      setFailure(err)
+      queryClient.invalidateQueries({ queryKey: ['fleet-applications'] })
+    },
+  })
+
+  const existing = failure?.code === 'sage_customer_exists' ? failure : null
+  const emailFailed = failure?.code === 'email_failed'
+  const csoFailed = failure?.code === 'cso_failed'
+  const name = application.companyName || application.name
+
+  return (
+    <div className="space-y-4">
+      <DialogHeader>
+        <DialogTitle>{copy.title}</DialogTitle>
+      </DialogHeader>
+
+      {!existing && (
+        <div className="space-y-2 text-sm">
+          <p>
+            <strong>{name}</strong> ({application.email})
+          </p>
+          {kind === 'approve' && !application.sageCustomerId && (
+            <p>
+              This will create the customer in Sage Intacct and in CStoreOffice,
+              then send the {copy.email} email to {application.email} from{' '}
+              {MAILBOX_ADDRESS}.
+            </p>
+          )}
+          {kind === 'approve' && application.sageCustomerId && (
+            <p>
+              The customer already exists in Sage Intacct (
+              {application.sageCustomerId}).{' '}
+              {application.csoCreatedAt
+                ? 'It is also in CStoreOffice, so this will only'
+                : 'This will create it in CStoreOffice, then'}{' '}
+              send the {copy.email} email to {application.email} from{' '}
+              {MAILBOX_ADDRESS}.
+            </p>
+          )}
+          {needsAddress && (
+            <div className="grid gap-3 pt-1">
+              <div className="grid gap-1">
+                <Label htmlFor="fleet-address">
+                  Address (for CStoreOffice)
+                </Label>
+                <Input
+                  id="fleet-address"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  disabled={run.isPending}
+                />
+              </div>
+              <div className="grid gap-1">
+                <Label htmlFor="fleet-province">Province</Label>
+                <select
+                  id="fleet-province"
+                  className="h-9 rounded-md border bg-background px-3 text-sm"
+                  value={province}
+                  onChange={(e) => setProvince(e.target.value)}
+                  disabled={run.isPending}
+                >
+                  <option value="">Select province…</option>
+                  {PROVINCES.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+          {kind !== 'approve' && (
+            <p>
+              This will send the {copy.email} email to {application.email} from{' '}
+              {MAILBOX_ADDRESS}. Nothing is changed in Sage Intacct.
+            </p>
+          )}
+          <p className="text-muted-foreground">
+            Each email is sent once and cannot be sent again.
+          </p>
+        </div>
+      )}
+
+      {existing && (
+        <div className="space-y-2 text-sm">
+          <p>
+            A customer named <strong>{name}</strong> already exists in Sage
+            Intacct:
+          </p>
+          <ul className="list-disc pl-5">
+            {existing.existing?.map((c) => (
+              <li key={c.id}>
+                {c.id} ({c.status || 'unknown status'})
+              </li>
+            ))}
+          </ul>
+          <p>
+            Link this application to the existing customer instead of creating a
+            new one? The {copy.email} email will then be sent to{' '}
+            {application.email}.
+          </p>
+        </div>
+      )}
+
+      {failure && !existing && (
+        <p className="text-sm text-destructive" role="alert">
+          {failure.message}
+          {emailFailed &&
+            failure.sageCustomerId &&
+            ` The Sage customer (${failure.sageCustomerId}) and the CStoreOffice customer were created, so confirming again only retries the email.`}
+          {csoFailed &&
+            failure.sageCustomerId &&
+            ` The Sage customer (${failure.sageCustomerId}) was created and no email was sent. Confirming again only retries CStoreOffice and then sends the email.`}
+        </p>
+      )}
+
+      <DialogFooter>
+        <DialogClose asChild>
+          <Button variant="ghost" size="sm">
+            Cancel
+          </Button>
+        </DialogClose>
+        {existing ? (
+          <Button
+            size="sm"
+            disabled={run.isPending || existing.existing?.length !== 1}
+            onClick={() => run.mutate(true)}
+          >
+            {run.isPending ? 'Working…' : 'Link existing and send email'}
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            disabled={run.isPending || addressMissing}
+            onClick={() => {
+              setFailure(null)
+              run.mutate(false)
+            }}
+          >
+            {run.isPending
+              ? 'Working…'
+              : emailFailed
+                ? 'Retry email'
+                : csoFailed
+                  ? 'Retry'
+                  : copy.confirm}
+          </Button>
+        )}
+      </DialogFooter>
+    </div>
+  )
+}
+
+export function FleetApplicationsPanel() {
   const canUpdate = can('hub.fleetApplications', 'update')
   const [filter, setFilter] = useState<FleetApplicationStatus | 'all'>('new')
   const [selected, setSelected] = useState<FleetApplication | null>(null)
@@ -219,28 +449,22 @@ export function FleetApplicationsPanel() {
     queryFn: getFleetApplications,
   })
 
-  const setStatus = useMutation({
-    mutationFn: ({
-      id,
-      status,
-    }: {
-      id: string
-      status: FleetApplicationStatus
-    }) => updateFleetApplication(id, { status }),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ['fleet-applications'] }),
-    onError: (err) =>
-      alert(err instanceof Error ? err.message : 'Failed to update status'),
-  })
+  const [decision, setDecision] = useState<{
+    application: FleetApplication
+    kind: FleetApplicationDecision
+  } | null>(null)
 
   const counts = applications.reduce<Record<string, number>>(
-    (acc, a) => ({ ...acc, [a.status]: (acc[a.status] ?? 0) + 1 }),
+    (acc, a) => ({
+      ...acc,
+      [effectiveStatus(a)]: (acc[effectiveStatus(a)] ?? 0) + 1,
+    }),
     {},
   )
   const visible =
     filter === 'all'
       ? applications
-      : applications.filter((a) => a.status === filter)
+      : applications.filter((a) => effectiveStatus(a) === filter)
 
   return (
     <div className="p-6">
@@ -305,6 +529,15 @@ export function FleetApplicationsPanel() {
                 </TableCell>
                 <TableCell>
                   {a.companyName || '—'}
+                  {a.sageCustomerId && a.status !== 'approved' && (
+                    <div className="text-xs text-amber-700">
+                      Sage customer {a.sageCustomerId} created
+                      {a.csoCreatedAt
+                        ? ', CStoreOffice customer created'
+                        : ', CStoreOffice customer not created yet'}
+                      , approval email not sent yet
+                    </div>
+                  )}
                   {a.warnings.length > 0 && (
                     <Badge
                       variant="outline"
@@ -316,12 +549,8 @@ export function FleetApplicationsPanel() {
                 </TableCell>
                 <TableCell>
                   <div>{a.name}</div>
-                  <div className="text-xs text-muted-foreground">
-                    {a.email}
-                  </div>
-                  <div className="text-xs text-muted-foreground">
-                    {a.phone}
-                  </div>
+                  <div className="text-xs text-muted-foreground">{a.email}</div>
+                  <div className="text-xs text-muted-foreground">{a.phone}</div>
                 </TableCell>
                 <TableCell>{firstNationsText(a)}</TableCell>
                 <TableCell>
@@ -342,41 +571,39 @@ export function FleetApplicationsPanel() {
                     >
                       Details
                     </Button>
-                    {canUpdate && a.status === 'new' && (
-                      <>
-                        <Button
-                          size="sm"
-                          disabled={setStatus.isPending}
-                          onClick={() =>
-                            setStatus.mutate({ id: a._id, status: 'approved' })
-                          }
-                        >
-                          Approve
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={setStatus.isPending}
-                          onClick={() =>
-                            setStatus.mutate({ id: a._id, status: 'rejected' })
-                          }
-                        >
-                          Reject
-                        </Button>
-                      </>
-                    )}
-                    {canUpdate && a.status !== 'new' && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={setStatus.isPending}
-                        onClick={() =>
-                          setStatus.mutate({ id: a._id, status: 'new' })
-                        }
-                      >
-                        Reopen
-                      </Button>
-                    )}
+                    {canUpdate &&
+                      (a.status === 'new' || a.status === 'extended') && (
+                        <>
+                          <Button
+                            size="sm"
+                            onClick={() =>
+                              setDecision({ application: a, kind: 'approve' })
+                            }
+                          >
+                            Approve
+                          </Button>
+                          {a.status === 'new' && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                setDecision({ application: a, kind: 'extend' })
+                              }
+                            >
+                              Extend
+                            </Button>
+                          )}
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              setDecision({ application: a, kind: 'decline' })
+                            }
+                          >
+                            Decline
+                          </Button>
+                        </>
+                      )}
                   </div>
                 </TableCell>
               </TableRow>
@@ -399,6 +626,25 @@ export function FleetApplicationsPanel() {
                 application={selected}
                 canUpdate={canUpdate}
                 onClose={() => setSelected(null)}
+              />
+            )}
+          </DialogContent>
+        </DialogPortal>
+      </Dialog>
+      <Dialog
+        open={!!decision}
+        onOpenChange={(open) => {
+          if (!open) setDecision(null)
+        }}
+      >
+        <DialogPortal>
+          <DialogOverlay className="fixed inset-0 z-50 bg-black/50" />
+          <DialogContent className="fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-full max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border bg-background p-6 shadow-lg">
+            {decision && (
+              <DecisionDialog
+                application={decision.application}
+                kind={decision.kind}
+                onClose={() => setDecision(null)}
               />
             )}
           </DialogContent>
