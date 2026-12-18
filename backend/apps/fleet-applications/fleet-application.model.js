@@ -32,6 +32,17 @@ const FleetApplicationSchema = new mongoose.Schema(
     csoCustomerNumber: { type: String, default: '' },
     csoCreatedAt: { type: Date, default: null },
 
+    // The "New Customer Account Request" email sent when the application arrives.
+    // 'none' = not sent (the switch was off when it arrived), 'pending' = waiting, 'sending' = in progress,
+    // 'sent', 'failed' (will retry) or 'unsure' (may have been sent: check Sent Items, never resent by itself).
+    welcomeEmail: {
+      state: { type: String, enum: ['none', 'pending', 'sending', 'sent', 'failed', 'unsure'], default: 'none' },
+      attempts: { type: Number, default: 0 },
+      lastAttemptAt: { type: Date, default: null },
+      sentAt: { type: Date, default: null },
+      error: { type: String, default: '' },
+    },
+
     // When each decision email was sent. A value means it must never be sent again.
     emailsSent: {
       approved: { type: Date, default: null },

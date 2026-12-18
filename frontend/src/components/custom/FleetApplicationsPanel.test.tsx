@@ -54,6 +54,7 @@ function app(overrides: Partial<FleetApplication> = {}): FleetApplication {
     province: '',
     csoCustomerNumber: '',
     csoCreatedAt: null,
+    welcomeEmail: { state: 'none', sentAt: null, error: '' },
     emailsSent: { approved: null, declined: null, extended: null },
     ...overrides,
   }
@@ -166,11 +167,9 @@ describe('FleetApplicationsPanel', () => {
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).queryByLabelText(/Address/)).toBeNull()
     expect(
-      (
-        within(dialog).getByRole('button', {
-          name: 'Yes, approve',
-        })
-      ).disabled,
+      within(dialog).getByRole('button', {
+        name: 'Yes, approve',
+      }).disabled,
     ).toBe(false)
   })
 
@@ -193,9 +192,7 @@ describe('FleetApplicationsPanel', () => {
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toMatch(/login failed/)
     expect(alert.textContent).toMatch(/C00411.*no email was sent/)
-    expect(
-      (within(dialog).getByLabelText(/Address/)).value,
-    ).toBe('12 Main St')
+    expect(within(dialog).getByLabelText(/Address/).value).toBe('12 Main St')
     expect(within(dialog).getByRole('button', { name: 'Retry' })).toBeTruthy()
   })
 
@@ -403,6 +400,64 @@ describe('FleetApplicationsPanel', () => {
         notes: 'Called them',
       }),
     )
+  })
+
+  it('says nothing about the welcome email when it was never switched on', async () => {
+    vi.mocked(getFleetApplications).mockResolvedValue([app()])
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+    expect(screen.queryByText('Welcome email')).toBeNull()
+    expect(screen.queryByText(/Welcome email problem/)).toBeNull()
+  })
+
+  it('shows when the welcome email was sent', async () => {
+    vi.mocked(getFleetApplications).mockResolvedValue([
+      app({
+        welcomeEmail: {
+          state: 'sent',
+          sentAt: '2026-12-18T15:05:00.000Z',
+          error: '',
+        },
+      }),
+    ])
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+    expect(await screen.findByText('Welcome email')).toBeTruthy()
+    expect(screen.getByText(/^Sent /)).toBeTruthy()
+    expect(screen.queryByText(/Welcome email problem/)).toBeNull()
+  })
+
+  it('flags a welcome email that failed, with the reason in Details', async () => {
+    vi.mocked(getFleetApplications).mockResolvedValue([
+      app({
+        welcomeEmail: {
+          state: 'failed',
+          sentAt: null,
+          error: 'Microsoft refused permission to send from the ar@ mailbox.',
+        },
+      }),
+    ])
+    renderPanel()
+    expect(await screen.findByText(/Welcome email problem/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    expect(await screen.findByText(/refused permission/)).toBeTruthy()
+    expect(screen.getByText(/Desk will try again/)).toBeTruthy()
+  })
+
+  it('warns that an uncertain welcome email may not have been sent', async () => {
+    vi.mocked(getFleetApplications).mockResolvedValue([
+      app({
+        welcomeEmail: {
+          state: 'unsure',
+          sentAt: null,
+          error: 'Check the ar@ Sent Items before sending it again.',
+        },
+      }),
+    ])
+    renderPanel()
+    expect(await screen.findByText(/Welcome email problem/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    expect(await screen.findByText(/May not have been sent/)).toBeTruthy()
   })
 
   it('shows an empty message', async () => {
