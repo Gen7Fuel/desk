@@ -139,4 +139,4 @@ function startPoller({ cfg = config(), log = console } = {}) {
   return timer
 }
 
-module.exports = { config, isConfigured, pollOnce, startPoller, messagesUrl, getStatus, recordSuccess, recordFailure, explainFailure }
+module.exports = { getAccessToken, stageError, config, isConfigured, pollOnce, startPoller, messagesUrl, getStatus, recordSuccess, recordFailure, explainFailure }

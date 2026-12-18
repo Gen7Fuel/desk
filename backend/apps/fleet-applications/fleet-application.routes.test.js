@@ -36,56 +36,62 @@ describe('GET /api/fleet-applications', () => {
   })
 })
 
-describe('PATCH /api/fleet-applications/:id', () => {
+describe('PATCH /api/fleet-applications/:id (notes only)', () => {
   const ID = '507f1f77bcf86cd799439011'
 
-  it('approves and records who and when', async () => {
-    const spy = vi.spyOn(FleetApplication, 'findByIdAndUpdate').mockResolvedValue({ _id: ID, status: 'approved' })
-    const res = await request(makeApp()).patch(`/api/fleet-applications/${ID}`).set('Authorization', AUTH).send({ status: 'approved' })
+  it('saves notes', async () => {
+    const spy = vi.spyOn(FleetApplication, 'findByIdAndUpdate').mockResolvedValue({ _id: ID })
+    const res = await request(makeApp()).patch(`/api/fleet-applications/${ID}`).set('Authorization', AUTH).send({ notes: 'Called them' })
     expect(res.status).toBe(200)
-    const update = spy.mock.calls[0][1]
-    expect(update.status).toBe('approved')
-    expect(update.reviewedBy).toBe('test@gen7fuel.com')
-    expect(update.reviewedAt).toBeInstanceOf(Date)
-  })
-
-  it('clears the reviewer when moved back to new', async () => {
-    const spy = vi.spyOn(FleetApplication, 'findByIdAndUpdate').mockResolvedValue({ _id: ID })
-    await request(makeApp()).patch(`/api/fleet-applications/${ID}`).set('Authorization', AUTH).send({ status: 'new' })
-    expect(spy.mock.calls[0][1]).toMatchObject({ status: 'new', reviewedBy: '', reviewedAt: null })
-  })
-
-  it('saves notes without changing the status', async () => {
-    const spy = vi.spyOn(FleetApplication, 'findByIdAndUpdate').mockResolvedValue({ _id: ID })
-    await request(makeApp()).patch(`/api/fleet-applications/${ID}`).set('Authorization', AUTH).send({ notes: 'Called them' })
     expect(spy.mock.calls[0][1]).toEqual({ notes: 'Called them' })
   })
 
-  it('rejects an unknown status', async () => {
-    const res = await request(makeApp()).patch(`/api/fleet-applications/${ID}`).set('Authorization', AUTH).send({ status: 'maybe' })
-    expect(res.status).toBe(400)
-  })
-
-  it('rejects an empty update', async () => {
-    const res = await request(makeApp()).patch(`/api/fleet-applications/${ID}`).set('Authorization', AUTH).send({})
-    expect(res.status).toBe(400)
-  })
-
-  it('does not let the request change the email fields', async () => {
+  it('cannot be used to change the status or any other field', async () => {
     const spy = vi.spyOn(FleetApplication, 'findByIdAndUpdate').mockResolvedValue({ _id: ID })
-    await request(makeApp()).patch(`/api/fleet-applications/${ID}`).set('Authorization', AUTH).send({ notes: 'x', name: 'Hacker', messageId: 'z' })
+    await request(makeApp()).patch(`/api/fleet-applications/${ID}`).set('Authorization', AUTH).send({ notes: 'x', status: 'approved', name: 'Hacker', sageCustomerId: 'C1' })
     expect(spy.mock.calls[0][1]).toEqual({ notes: 'x' })
+  })
+
+  it('rejects a request with no notes', async () => {
+    const res = await request(makeApp()).patch(`/api/fleet-applications/${ID}`).set('Authorization', AUTH).send({ status: 'approved' })
+    expect(res.status).toBe(400)
   })
 
   it('returns 404 when not found', async () => {
     vi.spyOn(FleetApplication, 'findByIdAndUpdate').mockResolvedValue(null)
-    const res = await request(makeApp()).patch(`/api/fleet-applications/${ID}`).set('Authorization', AUTH).send({ status: 'rejected' })
+    const res = await request(makeApp()).patch(`/api/fleet-applications/${ID}`).set('Authorization', AUTH).send({ notes: 'x' })
     expect(res.status).toBe(404)
   })
 
   it('rejects a user without update access', async () => {
-    const res = await request(makeApp()).patch(`/api/fleet-applications/${ID}`).set('Authorization', NO_PERMS).send({ status: 'approved' })
+    const res = await request(makeApp()).patch(`/api/fleet-applications/${ID}`).set('Authorization', NO_PERMS).send({ notes: 'x' })
     expect(res.status).toBe(403)
+  })
+})
+
+describe('POST /api/fleet-applications/:id/decision', () => {
+  const ID = '507f1f77bcf86cd799439011'
+
+  it('turns a decision problem into a clear response', async () => {
+    // no email wording exists yet, so the real decision flow refuses before touching anything
+    const res = await request(makeApp()).post(`/api/fleet-applications/${ID}/decision`).set('Authorization', AUTH).send({ decision: 'approve' })
+    expect(res.status).toBe(503)
+    expect(res.body.error).toMatch(/not been set up/)
+  })
+
+  it('rejects an unknown decision', async () => {
+    const res = await request(makeApp()).post(`/api/fleet-applications/${ID}/decision`).set('Authorization', AUTH).send({ decision: 'reopen' })
+    expect(res.status).toBe(400)
+  })
+
+  it('rejects a user without update access', async () => {
+    const res = await request(makeApp()).post(`/api/fleet-applications/${ID}/decision`).set('Authorization', NO_PERMS).send({ decision: 'approve' })
+    expect(res.status).toBe(403)
+  })
+
+  it('rejects a request with no token', async () => {
+    const res = await request(makeApp()).post(`/api/fleet-applications/${ID}/decision`).send({ decision: 'approve' })
+    expect(res.status).toBe(401)
   })
 })
 

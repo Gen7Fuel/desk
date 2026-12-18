@@ -4,9 +4,9 @@ const FleetApplication = require('./fleet-application.model')
 const { authenticate, requirePermission } = require('../../middleware/auth')
 
 const { getStatus } = require('./fleet-application.mailbox')
+const { decide } = require('./fleet-application.decision')
 
 const PERM = 'hub.fleetApplications'
-const STATUSES = ['new', 'approved', 'rejected']
 
 router.get('/fleet-applications', authenticate, requirePermission(PERM, 'read'), async (req, res) => {
   const applications = await FleetApplication.find().sort({ receivedAt: -1 })
@@ -17,26 +17,37 @@ router.get('/fleet-applications/mailbox-status', authenticate, requirePermission
   res.json(getStatus())
 })
 
+// Notes are the only thing edited directly. Status changes go through /decision,
+// so nothing can be approved, extended or declined without its email.
 router.patch('/fleet-applications/:id', authenticate, requirePermission(PERM, 'update'), async (req, res) => {
-  const { status, notes } = req.body || {}
-  const update = {}
-
-  if (status !== undefined) {
-    if (!STATUSES.includes(status)) return res.status(400).json({ error: 'Invalid status' })
-    update.status = status
-    const reopened = status === 'new'
-    update.reviewedBy = reopened ? '' : req.user?.email || ''
-    update.reviewedAt = reopened ? null : new Date()
-  }
-  if (notes !== undefined) {
-    if (typeof notes !== 'string') return res.status(400).json({ error: 'Invalid notes' })
-    update.notes = notes
-  }
-  if (Object.keys(update).length === 0) return res.status(400).json({ error: 'Nothing to update' })
-
-  const application = await FleetApplication.findByIdAndUpdate(req.params.id, update, { new: true })
+  const { notes } = req.body || {}
+  if (typeof notes !== 'string') return res.status(400).json({ error: 'Invalid notes' })
+  const application = await FleetApplication.findByIdAndUpdate(req.params.id, { notes }, { new: true })
   if (!application) return res.status(404).json({ error: 'Not found' })
   res.json(application)
+})
+
+router.post('/fleet-applications/:id/decision', authenticate, requirePermission(PERM, 'update'), async (req, res) => {
+  const { decision, linkExisting, address, province } = req.body || {}
+  try {
+    const application = await decide({
+      id: req.params.id,
+      decision,
+      linkExisting: linkExisting === true,
+      address: typeof address === 'string' ? address : '',
+      province: typeof province === 'string' ? province : '',
+      reviewer: req.user?.email || '',
+    })
+    res.json(application)
+  } catch (err) {
+    if (!err.status) {
+      console.error('[fleet-applications] decision failed:', err)
+      return res.status(500).json({ error: 'The decision could not be completed.' })
+    }
+    const { status, message, code, existing, sageCustomerId } = err
+    if (status >= 500) console.error('[fleet-applications] decision problem:', message)
+    res.status(status).json({ error: message, ...(code && { code }), ...(existing && { existing }), ...(sageCustomerId && { sageCustomerId }) })
+  }
 })
 
 module.exports = router
