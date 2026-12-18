@@ -3,7 +3,7 @@
 
 const { config, getAccessToken, stageError } = require('./fleet-application.mailbox')
 
-async function sendDecisionEmail({ to, subject, html }, { cfg = config(), fetchImpl = fetch } = {}) {
+async function sendDecisionEmail({ to, subject, html, attachments = [] }, { cfg = config(), fetchImpl = fetch } = {}) {
   if (!cfg.mailbox || !cfg.tenantId || !cfg.clientId || !cfg.clientSecret) {
     throw stageError('The ar@ mailbox is not set up on the server, so the email cannot be sent.', 'config')
   }
@@ -23,6 +23,10 @@ async function sendDecisionEmail({ to, subject, html }, { cfg = config(), fetchI
           body: { contentType: 'HTML', content: html },
           toRecipients: [{ emailAddress: { address: to } }],
           replyTo: [{ emailAddress: { address: cfg.mailbox } }],
+          // Small files only (under 3 MB each), such as the signature logo.
+          ...(attachments.length && {
+            attachments: attachments.map((a) => ({ '@odata.type': '#microsoft.graph.fileAttachment', ...a })),
+          }),
         },
         saveToSentItems: true,
       }),

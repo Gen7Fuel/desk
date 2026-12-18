@@ -80,6 +80,19 @@ export async function updateFleetApplication(
   return body
 }
 
+// Takes a line off the list without sending anything.
+export async function clearFleetApplication(id: string): Promise<void> {
+  const res = await apiFetch(`/api/fleet-applications/${id}/clear`, {
+    method: 'POST',
+  })
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}))
+    throw new Error(
+      (body as { error?: string }).error ?? 'Failed to clear the application',
+    )
+  }
+}
+
 export interface ExistingSageCustomer {
   id: string
   name: string

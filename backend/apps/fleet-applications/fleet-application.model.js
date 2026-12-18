@@ -43,6 +43,11 @@ const FleetApplicationSchema = new mongoose.Schema(
       error: { type: String, default: '' },
     },
 
+    // Set when AR clears a line off the list (for example a repeat submission). The record is kept, so the
+    // mailbox check still knows the message and does not bring it back or email the applicant again.
+    clearedAt: { type: Date, default: null },
+    clearedBy: { type: String, default: '' },
+
     // When each decision email was sent. A value means it must never be sent again.
     emailsSent: {
       approved: { type: Date, default: null },

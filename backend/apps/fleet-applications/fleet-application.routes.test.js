@@ -23,6 +23,7 @@ describe('GET /api/fleet-applications', () => {
     const res = await request(makeApp()).get('/api/fleet-applications').set('Authorization', AUTH)
     expect(res.status).toBe(200)
     expect(sort).toHaveBeenCalledWith({ receivedAt: -1 })
+    expect(FleetApplication.find).toHaveBeenCalledWith({ clearedAt: null })
   })
 
   it('rejects a user without access', async () => {
@@ -66,6 +67,31 @@ describe('PATCH /api/fleet-applications/:id (notes only)', () => {
   it('rejects a user without update access', async () => {
     const res = await request(makeApp()).patch(`/api/fleet-applications/${ID}`).set('Authorization', NO_PERMS).send({ notes: 'x' })
     expect(res.status).toBe(403)
+  })
+})
+
+describe('POST /api/fleet-applications/:id/clear', () => {
+  const ID = '507f1f77bcf86cd799439011'
+
+  it('marks the application cleared without deleting it or changing anything else', async () => {
+    const spy = vi.spyOn(FleetApplication, 'findOneAndUpdate').mockResolvedValue({ _id: ID })
+    const res = await request(makeApp()).post(`/api/fleet-applications/${ID}/clear`).set('Authorization', AUTH).send({ status: 'approved' })
+    expect(res.status).toBe(200)
+    expect(spy.mock.calls[0][0]).toEqual({ _id: ID, clearedAt: null })
+    expect(Object.keys(spy.mock.calls[0][1])).toEqual(['clearedAt', 'clearedBy'])
+  })
+
+  it('returns 404 when it is missing or already cleared', async () => {
+    vi.spyOn(FleetApplication, 'findOneAndUpdate').mockResolvedValue(null)
+    const res = await request(makeApp()).post(`/api/fleet-applications/${ID}/clear`).set('Authorization', AUTH)
+    expect(res.status).toBe(404)
+  })
+
+  it('rejects a user without update access', async () => {
+    const spy = vi.spyOn(FleetApplication, 'findOneAndUpdate')
+    const res = await request(makeApp()).post(`/api/fleet-applications/${ID}/clear`).set('Authorization', NO_PERMS)
+    expect(res.status).toBe(403)
+    expect(spy).not.toHaveBeenCalled()
   })
 })
 

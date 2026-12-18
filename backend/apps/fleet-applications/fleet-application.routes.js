@@ -9,7 +9,7 @@ const { decide } = require('./fleet-application.decision')
 const PERM = 'hub.fleetApplications'
 
 router.get('/fleet-applications', authenticate, requirePermission(PERM, 'read'), async (req, res) => {
-  const applications = await FleetApplication.find().sort({ receivedAt: -1 })
+  const applications = await FleetApplication.find({ clearedAt: null }).sort({ receivedAt: -1 })
   res.json(applications)
 })
 
@@ -24,6 +24,17 @@ router.patch('/fleet-applications/:id', authenticate, requirePermission(PERM, 'u
   if (typeof notes !== 'string') return res.status(400).json({ error: 'Invalid notes' })
   const application = await FleetApplication.findByIdAndUpdate(req.params.id, { notes }, { new: true })
   if (!application) return res.status(404).json({ error: 'Not found' })
+  res.json(application)
+})
+
+// Takes a line off the list. No email is sent and nothing changes in Sage or CStoreOffice.
+router.post('/fleet-applications/:id/clear', authenticate, requirePermission(PERM, 'update'), async (req, res) => {
+  const application = await FleetApplication.findOneAndUpdate(
+    { _id: req.params.id, clearedAt: null },
+    { clearedAt: new Date(), clearedBy: req.user?.email || '' },
+    { new: true },
+  )
+  if (!application) return res.status(404).json({ error: 'This application was not found. It may already be cleared.' })
   res.json(application)
 })
 

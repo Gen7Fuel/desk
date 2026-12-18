@@ -10,6 +10,7 @@ import type {
 import {
   FLEET_APPLICATION_STATUS_LABELS,
   PROVINCES,
+  clearFleetApplication,
   decideFleetApplication,
   describeWelcomeEmail,
   effectiveStatus,
@@ -438,6 +439,65 @@ function DecisionDialog({
   )
 }
 
+function ClearDialog({
+  application,
+  onClose,
+}: {
+  application: FleetApplication
+  onClose: () => void
+}) {
+  const queryClient = useQueryClient()
+  const clear = useMutation({
+    mutationFn: () => clearFleetApplication(application._id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['fleet-applications'] })
+      onClose()
+    },
+  })
+
+  return (
+    <div className="space-y-4">
+      <DialogHeader>
+        <DialogTitle>Clear application</DialogTitle>
+      </DialogHeader>
+      <div className="space-y-2 text-sm">
+        <p>
+          Remove <strong>{application.companyName || application.name}</strong>{' '}
+          ({application.email}), received {formatDate(application.receivedAt)},
+          from the list?
+        </p>
+        <p>No email is sent to the applicant. This cannot be undone here.</p>
+        {application.sageCustomerId && (
+          <p className="text-amber-700">
+            The customer {application.sageCustomerId} stays in Sage Intacct and
+            anything created in CStoreOffice stays too.
+          </p>
+        )}
+      </div>
+      {clear.error && (
+        <p className="text-sm text-destructive" role="alert">
+          {clear.error.message}
+        </p>
+      )}
+      <DialogFooter>
+        <DialogClose asChild>
+          <Button variant="ghost" size="sm">
+            Cancel
+          </Button>
+        </DialogClose>
+        <Button
+          size="sm"
+          variant="destructive"
+          disabled={clear.isPending}
+          onClick={() => clear.mutate()}
+        >
+          {clear.isPending ? 'Clearing…' : 'Yes, clear'}
+        </Button>
+      </DialogFooter>
+    </div>
+  )
+}
+
 export function FleetApplicationsPanel() {
   const canUpdate = can('hub.fleetApplications', 'update')
   const [filter, setFilter] = useState<FleetApplicationStatus | 'all'>('new')
@@ -456,6 +516,8 @@ export function FleetApplicationsPanel() {
     application: FleetApplication
     kind: FleetApplicationDecision
   } | null>(null)
+
+  const [clearing, setClearing] = useState<FleetApplication | null>(null)
 
   const counts = applications.reduce<Record<string, number>>(
     (acc, a) => ({
@@ -612,6 +674,16 @@ export function FleetApplicationsPanel() {
                           </Button>
                         </>
                       )}
+                    {canUpdate && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-destructive"
+                        onClick={() => setClearing(a)}
+                      >
+                        Clear
+                      </Button>
+                    )}
                   </div>
                 </TableCell>
               </TableRow>
@@ -634,6 +706,24 @@ export function FleetApplicationsPanel() {
                 application={selected}
                 canUpdate={canUpdate}
                 onClose={() => setSelected(null)}
+              />
+            )}
+          </DialogContent>
+        </DialogPortal>
+      </Dialog>
+      <Dialog
+        open={!!clearing}
+        onOpenChange={(open) => {
+          if (!open) setClearing(null)
+        }}
+      >
+        <DialogPortal>
+          <DialogOverlay className="fixed inset-0 z-50 bg-black/50" />
+          <DialogContent className="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg border bg-background p-6 shadow-lg">
+            {clearing && (
+              <ClearDialog
+                application={clearing}
+                onClose={() => setClearing(null)}
               />
             )}
           </DialogContent>
