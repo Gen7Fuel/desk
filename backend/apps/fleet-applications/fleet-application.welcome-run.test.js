@@ -19,7 +19,7 @@ function memory(docs) {
         if ('$in' in v) return v.$in.includes(have)
         if ('$lt' in v) return have != null && have < v.$lt
       }
-      return have === v
+      return v === null ? have == null : have === v
     })
   return {
     docs,
@@ -68,6 +68,13 @@ describe('sendPendingWelcomeEmails', () => {
 
   it('never touches applications that did not arrive while the switch was on', async () => {
     const model = memory([waiting({ welcomeEmail: { state: 'none', attempts: 0 } }), waiting({ _id: 'a2', welcomeEmail: { state: 'sent', attempts: 1 } })])
+    const send = vi.fn()
+    await run(model, send)
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('never emails an application that has been cleared', async () => {
+    const model = memory([waiting({ clearedAt: NOW })])
     const send = vi.fn()
     await run(model, send)
     expect(send).not.toHaveBeenCalled()

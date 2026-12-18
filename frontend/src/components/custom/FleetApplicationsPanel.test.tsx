@@ -14,6 +14,7 @@ import { FleetApplicationsPanel } from './FleetApplicationsPanel'
 import type { FleetApplication } from '@/lib/fleet-application-api'
 import {
   DecisionError,
+  clearFleetApplication,
   decideFleetApplication,
   getFleetApplications,
   getMailboxStatus,
@@ -25,6 +26,7 @@ vi.mock('@/lib/permissions', () => ({ can: vi.fn(() => true) }))
 vi.mock('@/lib/fleet-application-api', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getFleetApplications: vi.fn(),
+  clearFleetApplication: vi.fn(),
   decideFleetApplication: vi.fn(),
   getMailboxStatus: vi.fn(),
   updateFleetApplication: vi.fn(),
@@ -167,7 +169,7 @@ describe('FleetApplicationsPanel', () => {
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).queryByLabelText(/Address/)).toBeNull()
     expect(
-      within(dialog).getByRole('button', {
+      within(dialog).getByRole<HTMLButtonElement>('button', {
         name: 'Yes, approve',
       }).disabled,
     ).toBe(false)
@@ -192,7 +194,9 @@ describe('FleetApplicationsPanel', () => {
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toMatch(/login failed/)
     expect(alert.textContent).toMatch(/C00411.*no email was sent/)
-    expect(within(dialog).getByLabelText(/Address/).value).toBe('12 Main St')
+    expect(
+      within(dialog).getByLabelText<HTMLInputElement>(/Address/).value,
+    ).toBe('12 Main St')
     expect(within(dialog).getByRole('button', { name: 'Retry' })).toBeTruthy()
   })
 
@@ -458,6 +462,36 @@ describe('FleetApplicationsPanel', () => {
     expect(await screen.findByText(/Welcome email problem/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Details' }))
     expect(await screen.findByText(/May not have been sent/)).toBeTruthy()
+  })
+
+  it('clears a line only after confirming', async () => {
+    vi.mocked(getFleetApplications).mockResolvedValue([app()])
+    vi.mocked(clearFleetApplication).mockResolvedValue(undefined)
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear' }))
+    expect(screen.getByText(/No email is sent/)).toBeTruthy()
+    expect(clearFleetApplication).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, clear' }))
+    await waitFor(() =>
+      expect(clearFleetApplication).toHaveBeenCalledWith('a1'),
+    )
+    expect(decideFleetApplication).not.toHaveBeenCalled()
+  })
+
+  it('does not clear when cancelled', async () => {
+    vi.mocked(getFleetApplications).mockResolvedValue([app()])
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(clearFleetApplication).not.toHaveBeenCalled()
+  })
+
+  it('offers no Clear button to a user who can only read', async () => {
+    vi.mocked(can).mockReturnValue(false)
+    vi.mocked(getFleetApplications).mockResolvedValue([app()])
+    renderPanel()
+    expect(await screen.findByText('Example Haulage Ltd')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull()
   })
 
   it('shows an empty message', async () => {

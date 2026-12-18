@@ -18,6 +18,13 @@ describe('sendDecisionEmail', () => {
     expect(body.saveToSentItems).toBe(true)
   })
 
+  it('includes inline files when the email has them', async () => {
+    const f = vi.fn().mockResolvedValueOnce(res(200, { access_token: 'tok' })).mockResolvedValueOnce(res(202))
+    const logo = { name: 'image001.png', contentType: 'image/png', contentBytes: 'eA==', isInline: true, contentId: 'gen7-logo' }
+    await sendDecisionEmail({ ...MAIL, attachments: [logo] }, { cfg: CFG, fetchImpl: f })
+    expect(JSON.parse(f.mock.calls[1][1].body).message.attachments).toEqual([{ '@odata.type': '#microsoft.graph.fileAttachment', ...logo }])
+  })
+
   it('refuses to send without a valid recipient', async () => {
     const f = vi.fn()
     await expect(sendDecisionEmail({ ...MAIL, to: 'not an email' }, { cfg: CFG, fetchImpl: f })).rejects.toThrow(/no valid email/)

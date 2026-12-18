@@ -36,7 +36,7 @@ async function decide(
 
   const at = now()
   const app = await model.findOneAndUpdate(
-    { _id: id, $or: [{ decisionLockedAt: null }, { decisionLockedAt: { $lt: new Date(at.getTime() - LOCK_MS) } }] },
+    { _id: id, clearedAt: null, $or: [{ decisionLockedAt: null }, { decisionLockedAt: { $lt: new Date(at.getTime() - LOCK_MS) } }] },
     { decisionLockedAt: at },
     { new: true },
   )
@@ -97,7 +97,7 @@ async function decide(
 
     const email = render(rule.email, { app, customerId })
     try {
-      await send({ to: app.email, subject: email.subject, html: email.html })
+      await send({ to: app.email, subject: email.subject, html: email.html, attachments: email.attachments })
     } catch (err) {
       throw problem(502, err.message, { code: 'email_failed', sageCustomerId: customerId || app.sageCustomerId || '' })
     }

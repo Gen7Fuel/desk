@@ -31,14 +31,14 @@ async function sendPendingWelcomeEmails({ model = FleetApplication, send = sendW
   )
 
   const waiting = await model
-    .find({ 'welcomeEmail.state': { $in: ['pending', 'failed'] }, 'welcomeEmail.attempts': { $lt: MAX_ATTEMPTS } })
+    .find({ clearedAt: null, 'welcomeEmail.state': { $in: ['pending', 'failed'] }, 'welcomeEmail.attempts': { $lt: MAX_ATTEMPTS } })
     .sort({ receivedAt: 1 })
     .limit(BATCH)
     .lean()
 
   for (const item of waiting) {
     const claimed = await model.findOneAndUpdate(
-      { _id: item._id, 'welcomeEmail.state': { $in: ['pending', 'failed'] }, 'welcomeEmail.attempts': { $lt: MAX_ATTEMPTS } },
+      { _id: item._id, clearedAt: null, 'welcomeEmail.state': { $in: ['pending', 'failed'] }, 'welcomeEmail.attempts': { $lt: MAX_ATTEMPTS } },
       { $set: { 'welcomeEmail.state': 'sending', 'welcomeEmail.lastAttemptAt': now() }, $inc: { 'welcomeEmail.attempts': 1 } },
       { new: true },
     )
