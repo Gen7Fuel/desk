@@ -3,14 +3,18 @@
 // Order of work, and what a retry does:
 //   1. Approve only: make sure the Sage customer exists (never creates a second one).
 //   2. Approve only: create the customer in CStoreOffice through Hub (once).
-//   3. Send the email for that decision (never sends the same one twice).
-//   4. Only after the email went out, record the new status.
-// Each finished step is recorded, so a retry skips it: if step 2 fails the
-// Sage customer is kept and only steps 2-4 run again.
+//   3. Approve only: create each fleet card in GVM, with its PIN, through Hub (once).
+//   4. Send the email for that decision (never sends the same one twice).
+//   5. Only after the email went out, record the new status.
+// Each finished step is recorded, so a retry skips it: if step 3 fails the Sage and
+// CStoreOffice customers and the cards already made are kept, and only the rest runs.
+// Steps 2-5 of an approval can take minutes, so the web request runs them in the background.
 
 const FleetApplication = require('./fleet-application.model')
 const { ensureSageCustomer } = require('./fleet-application.sage')
 const { createCsoCustomer } = require('./fleet-application.cso')
+const { ensureGvmCard } = require('./fleet-application.gvm')
+const { buildApproval } = require('./fleet-application.approval')
 const { isEmailReady, renderEmail } = require('./fleet-application.emails')
 const { sendDecisionEmail } = require('./fleet-application.mailer')
 
@@ -21,12 +25,13 @@ const DECISIONS = {
 }
 
 const LOCK_MS = 2 * 60 * 1000
+const HEARTBEAT_MS = 30 * 1000
 
 const problem = (status, message, extra = {}) => Object.assign(new Error(message), { status, ...extra })
 
 async function decide(
-  { id, decision, linkExisting = false, reviewer = '', address = '', province = '' },
-  { model = FleetApplication, ensureCustomer = ensureSageCustomer, createCso = createCsoCustomer, send = sendDecisionEmail, render = renderEmail, ready = isEmailReady, now = () => new Date() } = {},
+  { id, decision, linkExisting = false, reviewer = '', address = '', province = '', approval: typed },
+  { model = FleetApplication, ensureCustomer = ensureSageCustomer, createCso = createCsoCustomer, ensureCard = ensureGvmCard, send = sendDecisionEmail, render = renderEmail, ready = isEmailReady, now = () => new Date(), background = false } = {},
 ) {
   const rule = DECISIONS[decision]
   if (!rule) throw problem(400, 'Unknown decision.')
@@ -45,6 +50,8 @@ async function decide(
     throw exists ? problem(409, 'A decision is already being processed for this application.') : problem(404, 'Application not found.')
   }
 
+  const release = () => model.updateOne({ _id: id }, { decisionLockedAt: null })
+  let handedOff = false
   try {
     if (!rule.from.includes(app.status)) {
       throw problem(409, `This application is already ${app.status}, so it cannot be ${rule.status}.`)
@@ -59,6 +66,9 @@ async function decide(
     if (decision === 'approve' && !app.csoCreatedAt && (!useAddress || !useProvince)) {
       throw problem(400, 'Enter the customer address and province before approving.', { code: 'address_required' })
     }
+
+    const plain = typeof app.toObject === 'function' ? app.toObject() : app
+    const approval = decision === 'approve' ? buildApproval(typed, plain.approval) : null
 
     let customerId = ''
     if (decision === 'approve') {
@@ -78,9 +88,16 @@ async function decide(
       }
     }
 
+    // Everything after Sage.
+    const finish = async () => {
+    const step = async (name) => {
+      if (approval) await model.updateOne({ _id: id }, { approvalProgress: { state: 'running', step: name, error: '', updatedAt: now() } })
+    }
+    if (approval) await model.updateOne({ _id: id }, { approval })
+
     if (decision === 'approve' && !app.csoCreatedAt) {
+      await step('Creating the CStoreOffice customer')
       const sageId = customerId || app.sageCustomerId
-      const plain = typeof app.toObject === 'function' ? app.toObject() : app
       let cso
       try {
         cso = await createCso({ app: { ...plain, address: useAddress, province: useProvince }, sageCustomerId: sageId })
@@ -95,7 +112,22 @@ async function decide(
       )
     }
 
-    const email = render(rule.email, { app, customerId })
+    if (approval) {
+      for (const [index, card] of approval.cards.entries()) {
+        if (card.gvmCreatedAt) continue
+        await step(`Creating GVM card ${index + 1} of ${approval.cards.length}`)
+        try {
+          await ensureCard({ accountName: approval.gvmAccount, cardNumber: card.number, driverName: card.driverName })
+        } catch (err) {
+          throw problem(502, `Card ${card.number}: ${err.message}`, { code: 'gvm_failed' })
+        }
+        card.gvmCreatedAt = now()
+        await model.updateOne({ _id: id }, { approval })
+      }
+    }
+
+    await step('Sending the approval email')
+    const email = render(rule.email, { app: approval ? { ...plain, approval } : app, customerId: customerId || app.sageCustomerId })
     try {
       await send({ to: app.email, subject: email.subject, html: email.html, attachments: email.attachments })
     } catch (err) {
@@ -103,13 +135,51 @@ async function decide(
     }
 
     const sentAt = now()
-    return await model.findByIdAndUpdate(
+    return model.findByIdAndUpdate(
       id,
-      { status: rule.status, [`emailsSent.${rule.email}`]: sentAt, reviewedBy: reviewer, reviewedAt: sentAt },
+      {
+        status: rule.status,
+        [`emailsSent.${rule.email}`]: sentAt,
+        reviewedBy: reviewer,
+        reviewedAt: sentAt,
+        ...(approval && { approvalProgress: { state: 'idle', step: '', error: '', updatedAt: sentAt } }),
+      },
       { new: true },
     )
+    }
+
+    // Keeps the lock, and the "still working" time, fresh while the slow steps run.
+    const run = async () => {
+      const beat = approval && setInterval(() => {
+        model.updateOne({ _id: id }, { decisionLockedAt: now(), 'approvalProgress.updatedAt': now() }).catch(() => {})
+      }, HEARTBEAT_MS)
+      try {
+        return await finish()
+      } catch (err) {
+        if (approval) {
+          const error = err.status ? err.message : 'The approval could not be completed.'
+          await model.updateOne({ _id: id }, { approvalProgress: { state: 'failed', step: '', error, updatedAt: now() } }).catch(() => {})
+        }
+        throw err
+      } finally {
+        if (beat) clearInterval(beat)
+      }
+    }
+
+    if (!approval || !background) return await run()
+
+    const started = await model.findByIdAndUpdate(
+      id,
+      { approval, approvalProgress: { state: 'running', step: 'Starting', error: '', updatedAt: now() } },
+      { new: true },
+    )
+    handedOff = true
+    run()
+      .catch((err) => console.error('[fleet-applications] approval failed:', err.message))
+      .finally(() => release().catch(() => {}))
+    return started
   } finally {
-    await model.updateOne({ _id: id }, { decisionLockedAt: null })
+    if (!handedOff) await release()
   }
 }
 

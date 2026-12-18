@@ -99,10 +99,9 @@ describe('POST /api/fleet-applications/:id/decision', () => {
   const ID = '507f1f77bcf86cd799439011'
 
   it('turns a decision problem into a clear response', async () => {
-    // no email wording exists yet, so the real decision flow refuses before touching anything
-    const res = await request(makeApp()).post(`/api/fleet-applications/${ID}/decision`).set('Authorization', AUTH).send({ decision: 'approve' })
-    expect(res.status).toBe(503)
-    expect(res.body.error).toMatch(/not been set up/)
+    const res = await request(makeApp()).post(`/api/fleet-applications/${ID}/decision`).set('Authorization', AUTH).send({ decision: 'reopen' })
+    expect(res.status).toBe(400)
+    expect(res.body.error).toMatch(/Unknown decision/)
   })
 
   it('rejects an unknown decision', async () => {

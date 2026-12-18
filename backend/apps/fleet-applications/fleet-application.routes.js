@@ -5,6 +5,7 @@ const { authenticate, requirePermission } = require('../../middleware/auth')
 
 const { getStatus } = require('./fleet-application.mailbox')
 const { decide } = require('./fleet-application.decision')
+const { listGvmAccounts } = require('./fleet-application.gvm')
 
 const PERM = 'hub.fleetApplications'
 
@@ -15,6 +16,16 @@ router.get('/fleet-applications', authenticate, requirePermission(PERM, 'read'),
 
 router.get('/fleet-applications/mailbox-status', authenticate, requirePermission(PERM, 'read'), (req, res) => {
   res.json(getStatus())
+})
+
+// The accounts in GVM, for the approval window.
+router.get('/fleet-applications/gvm-accounts', authenticate, requirePermission(PERM, 'update'), async (req, res) => {
+  try {
+    res.json({ accounts: await listGvmAccounts() })
+  } catch (err) {
+    console.error('[fleet-applications] could not list GVM accounts:', err.message)
+    res.status(502).json({ error: err.message })
+  }
 })
 
 // Notes are the only thing edited directly. Status changes go through /decision,
@@ -39,7 +50,7 @@ router.post('/fleet-applications/:id/clear', authenticate, requirePermission(PER
 })
 
 router.post('/fleet-applications/:id/decision', authenticate, requirePermission(PERM, 'update'), async (req, res) => {
-  const { decision, linkExisting, address, province } = req.body || {}
+  const { decision, linkExisting, address, province, approval } = req.body || {}
   try {
     const application = await decide({
       id: req.params.id,
@@ -47,8 +58,9 @@ router.post('/fleet-applications/:id/decision', authenticate, requirePermission(
       linkExisting: linkExisting === true,
       address: typeof address === 'string' ? address : '',
       province: typeof province === 'string' ? province : '',
+      approval,
       reviewer: req.user?.email || '',
-    })
+    }, { background: true })
     res.json(application)
   } catch (err) {
     if (!err.status) {

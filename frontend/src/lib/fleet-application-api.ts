@@ -39,6 +39,25 @@ export interface FleetApplication {
     sentAt: string | null
     error: string
   }
+  // What was typed to approve, and how far the background part has got.
+  approval?: {
+    station: string
+    creditLimit: number | null
+    gvmAccount: string
+    cards: Array<{
+      number: string
+      driverName: string
+      vehicle: string
+      makeModel: string
+      gvmCreatedAt: string | null
+    }>
+  }
+  approvalProgress?: {
+    state: 'idle' | 'running' | 'failed'
+    step: string
+    error: string
+    updatedAt: string | null
+  }
   emailsSent: {
     approved: string | null
     declined: string | null
@@ -122,10 +141,58 @@ export const PROVINCES = [
   'Yukon',
 ] as const
 
+export interface ApprovalInput {
+  station: string
+  creditLimit: string
+  gvmAccount: string
+  cards: Array<{
+    ending: string
+    driverName: string
+    vehicle: string
+    makeModel: string
+  }>
+}
+
+export async function getGvmAccounts(): Promise<Array<string>> {
+  const res = await apiFetch('/api/fleet-applications/gvm-accounts')
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(
+      (body as { error?: string }).error ?? 'Could not load the GVM accounts',
+    )
+  }
+  return (body as { accounts: Array<string> }).accounts
+}
+
+// No sign of life for this long means the server restarted part way through.
+const STALE_MS = 5 * 60 * 1000
+
+export function approvalState(
+  app: Pick<FleetApplication, 'status' | 'approvalProgress'>,
+  now = Date.now(),
+): { running: boolean; text: string } | null {
+  const progress = app.approvalProgress
+  if (!progress || progress.state === 'idle' || app.status === 'approved')
+    return null
+  if (progress.state === 'failed')
+    return { running: false, text: `Approval stopped: ${progress.error}` }
+  if (now - new Date(progress.updatedAt ?? 0).getTime() > STALE_MS)
+    return {
+      running: false,
+      text: 'Approval was interrupted. Press Approve to continue.',
+    }
+  return { running: true, text: `Approving: ${progress.step}…` }
+}
+
 export async function decideFleetApplication(
   id: string,
   decision: FleetApplicationDecision,
-  options: { linkExisting?: boolean; address?: string; province?: string } = {},
+  options: {
+    linkExisting?: boolean
+    address?: string
+    province?: string
+    approval?: ApprovalInput
+  } = {},
 ): Promise<FleetApplication> {
   const res = await apiFetch(`/api/fleet-applications/${id}/decision`, {
     method: 'POST',
@@ -134,6 +201,7 @@ export async function decideFleetApplication(
       linkExisting: options.linkExisting === true,
       address: options.address ?? '',
       province: options.province ?? '',
+      approval: options.approval,
     }),
   })
   const body = await res.json().catch(() => ({}))

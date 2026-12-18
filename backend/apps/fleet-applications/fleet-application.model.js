@@ -48,6 +48,31 @@ const FleetApplicationSchema = new mongoose.Schema(
     clearedAt: { type: Date, default: null },
     clearedBy: { type: String, default: '' },
 
+    // What AR typed to approve: station, credit limit, GVM account and the new cards.
+    // A card with gvmCreatedAt exists in GVM and is not created again.
+    approval: {
+      station: { type: String, default: '' },
+      creditLimit: { type: Number, default: null },
+      gvmAccount: { type: String, default: '' },
+      cards: [
+        {
+          _id: false,
+          number: String,
+          driverName: String,
+          vehicle: String,
+          makeModel: String,
+          gvmCreatedAt: { type: Date, default: null },
+        },
+      ],
+    },
+    // The part of an approval that runs in the background.
+    approvalProgress: {
+      state: { type: String, enum: ['idle', 'running', 'failed'], default: 'idle' },
+      step: { type: String, default: '' },
+      error: { type: String, default: '' },
+      updatedAt: { type: Date, default: null },
+    },
+
     // When each decision email was sent. A value means it must never be sent again.
     emailsSent: {
       approved: { type: Date, default: null },
