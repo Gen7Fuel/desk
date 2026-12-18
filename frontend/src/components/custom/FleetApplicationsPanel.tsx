@@ -11,6 +11,7 @@ import {
   FLEET_APPLICATION_STATUS_LABELS,
   PROVINCES,
   decideFleetApplication,
+  describeWelcomeEmail,
   effectiveStatus,
   firstNationsText,
   getFleetApplications,
@@ -165,6 +166,7 @@ function ApplicationDialog({
     onError: (err) =>
       alert(err instanceof Error ? err.message : 'Failed to save notes'),
   })
+  const welcome = describeWelcomeEmail(application)
 
   return (
     <div className="space-y-4">
@@ -193,6 +195,7 @@ function ApplicationDialog({
         {application.sageCustomerId && (
           <Detail label="Sage customer" value={application.sageCustomerId} />
         )}
+        {welcome && <Detail label="Welcome email" value={welcome.text} />}
         {Object.entries(application.emailsSent)
           .filter(([, sentAt]) => sentAt)
           .map(([kind, sentAt]) => (
@@ -536,6 +539,11 @@ export function FleetApplicationsPanel() {
                         ? ', CStoreOffice customer created'
                         : ', CStoreOffice customer not created yet'}
                       , approval email not sent yet
+                    </div>
+                  )}
+                  {describeWelcomeEmail(a)?.problem && (
+                    <div className="text-xs text-amber-700">
+                      Welcome email problem. Open Details.
                     </div>
                   )}
                   {a.warnings.length > 0 && (

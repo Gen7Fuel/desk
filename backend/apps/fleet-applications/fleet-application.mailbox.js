@@ -111,6 +111,19 @@ async function pollOnce({ cfg = config(), fetchImpl = fetch, ingest = ingestMess
   return counts
 }
 
+async function sendWelcomeEmails(log) {
+  try {
+    const { sendPendingWelcomeEmails } = require('./fleet-application.welcome-run')
+    const counts = await sendPendingWelcomeEmails()
+    if (counts.sent || counts.failed || counts.unsure) {
+      log.log(`[fleet-applications] welcome emails: sent ${counts.sent}, failed ${counts.failed}, unsure ${counts.unsure}`)
+    }
+  } catch (err) {
+    // Never let this mark the mailbox check as failed.
+    log.error('[fleet-applications] welcome email run failed:', err.message)
+  }
+}
+
 /** Starts the recurring check. Does nothing unless the mailbox settings are present. */
 function startPoller({ cfg = config(), log = console } = {}) {
   if (!isConfigured(cfg)) {
@@ -129,6 +142,9 @@ function startPoller({ cfg = config(), log = console } = {}) {
     } catch (err) {
       recordFailure(err)
       log.error('[fleet-applications] mailbox check failed:', err.message)
+    }
+    try {
+      await sendWelcomeEmails(log)
     } finally {
       running = false
     }

@@ -33,6 +33,12 @@ export interface FleetApplication {
   province: string
   csoCustomerNumber: string
   csoCreatedAt: string | null
+  // The "New Customer Account Request" email sent when the application arrives.
+  welcomeEmail?: {
+    state: 'none' | 'pending' | 'sending' | 'sent' | 'failed' | 'unsure'
+    sentAt: string | null
+    error: string
+  }
   emailsSent: {
     approved: string | null
     declined: string | null
@@ -131,6 +137,36 @@ export async function decideFleetApplication(
     throw failure
   }
   return body as FleetApplication
+}
+
+// What AR should know about the welcome email, or null when there is nothing to say.
+export function describeWelcomeEmail(
+  app: Pick<FleetApplication, 'welcomeEmail'>,
+): { text: string; problem: boolean } | null {
+  const welcome = app.welcomeEmail
+  if (!welcome) return null
+  switch (welcome.state) {
+    case 'sent':
+      return {
+        text: `Sent ${welcome.sentAt ? new Date(welcome.sentAt).toLocaleString('en-CA', { dateStyle: 'medium', timeStyle: 'short' }) : ''}`.trim(),
+        problem: false,
+      }
+    case 'pending':
+    case 'sending':
+      return { text: 'Waiting to be sent', problem: false }
+    case 'failed':
+      return {
+        text: `Not sent: ${welcome.error || 'it could not be sent'}. Desk will try again.`,
+        problem: true,
+      }
+    case 'unsure':
+      return {
+        text: `May not have been sent: ${welcome.error || 'check the ar@ Sent Items'}`,
+        problem: true,
+      }
+    default:
+      return null
+  }
 }
 
 export function effectiveStatus(
