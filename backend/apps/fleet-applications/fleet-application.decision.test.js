@@ -27,6 +27,7 @@ function deps(over = {}) {
     ensureCustomer: vi.fn().mockResolvedValue({ outcome: 'created', customerId: 'C00411', customerKey: '99' }),
     createCso: vi.fn().mockResolvedValue({ customerNumber: '411', alreadyExists: false }),
     ensureCard: vi.fn().mockResolvedValue({ ok: true }),
+    startBook: vi.fn().mockResolvedValue({ id: 'job1', state: 'running' }),
     send: vi.fn().mockResolvedValue(undefined),
     render: vi.fn().mockReturnValue({ subject: 'Subject', html: '<p>Body</p>' }),
     ready: vi.fn().mockReturnValue(true),
@@ -35,7 +36,7 @@ function deps(over = {}) {
   }
 }
 
-const APPROVAL = { station: 'Springfield', creditLimit: '5000', gvmAccount: 'Example Haulage', cards: [{ ending: '1901', driverName: 'Jane' }, { ending: '1902' }] }
+const APPROVAL = { station: 'Springfield', csoCode: '30900', creditLimit: '5000', gvmAccount: 'Example Haulage', cards: [{ ending: '1901', driverName: 'Jane' }, { ending: '1902' }] }
 
 const call = (decision, d, extra = {}) =>
   decide({ id: 'a1', decision, reviewer: 'ar@example.test', address: '12 Main St', province: 'Ontario', approval: APPROVAL, ...extra }, d)
@@ -268,6 +269,37 @@ describe('decide: approve and GVM cards', () => {
     expect(d.render).toHaveBeenCalledWith('approved', expect.objectContaining({ app: expect.objectContaining({ approval: expect.objectContaining({ station: 'Springfield', creditLimit: 5000 }) }) }))
   })
 
+  it('starts the price book push for the chosen station after CStoreOffice, once', async () => {
+    const d = deps()
+    await call('approve', d)
+    expect(d.startBook).toHaveBeenCalledExactlyOnceWith('30900')
+    expect(d.model.updateOne).toHaveBeenCalledWith({ _id: 'a1' }, { pricebook: expect.objectContaining({ jobId: 'job1', state: 'running', startedAt: NOW }) })
+    expect(d.createCso.mock.invocationCallOrder[0]).toBeLessThan(d.startBook.mock.invocationCallOrder[0])
+    expect(d.startBook.mock.invocationCallOrder[0]).toBeLessThan(d.ensureCard.mock.invocationCallOrder[0])
+  })
+
+  it('does not start the push again on a retry that already started it', async () => {
+    const d = deps({ app: { sageCustomerId: 'C00411', csoCreatedAt: NOW, pricebook: { jobId: 'job1', state: 'running' } }, deps: { ensureCustomer: linked() } })
+    await call('approve', d)
+    expect(d.startBook).not.toHaveBeenCalled()
+  })
+
+  it('still approves, creates the cards and emails when the push cannot be started', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const d = deps({ deps: { startBook: vi.fn().mockRejectedValue(new Error('Hub down')) } })
+    const result = await call('approve', d)
+    expect(result).toMatchObject({ status: 'approved' })
+    expect(d.ensureCard).toHaveBeenCalledTimes(2)
+    expect(d.send).toHaveBeenCalledOnce()
+    expect(d.model.updateOne).toHaveBeenCalledWith({ _id: 'a1' }, { pricebook: expect.objectContaining({ jobId: '', state: 'failed', error: 'not_started' }) })
+  })
+
+  it('does not start a push for a decline or an extension', async () => {
+    const d = deps()
+    await call('decline', d)
+    expect(d.startBook).not.toHaveBeenCalled()
+  })
+
   it('sends no email when a card fails, and records why', async () => {
     const d = deps({ deps: { ensureCard: vi.fn().mockResolvedValueOnce({ ok: true }).mockRejectedValue(new Error('GVM: card list unclear')) } })
     const err = await call('approve', d).catch((e) => e)
@@ -295,7 +327,7 @@ describe('decide: approve and GVM cards', () => {
   })
 
   it('refuses incomplete card details before touching Sage', async () => {
-    for (const approval of [undefined, { ...APPROVAL, cards: [] }, { ...APPROVAL, station: '' }, { ...APPROVAL, gvmAccount: '' }, { ...APPROVAL, cards: [{ ending: '12' }] }, { ...APPROVAL, cards: [{ ending: '1901' }, { ending: '1901' }] }, { ...APPROVAL, creditLimit: 'lots' }]) {
+    for (const approval of [undefined, { ...APPROVAL, cards: [] }, { ...APPROVAL, station: '' }, { ...APPROVAL, csoCode: '' }, { ...APPROVAL, csoCode: '309/00' }, { ...APPROVAL, gvmAccount: '' }, { ...APPROVAL, cards: [{ ending: '12' }] }, { ...APPROVAL, cards: [{ ending: '1901' }, { ending: '1901' }] }, { ...APPROVAL, creditLimit: 'lots' }]) {
       const d = deps()
       expect((await call('approve', d, { approval }).catch((e) => e)).status).toBe(400)
       expect(d.ensureCustomer).not.toHaveBeenCalled()

@@ -19,6 +19,7 @@ import {
   getFleetApplications,
   getGvmAccounts,
   getMailboxStatus,
+  getStations,
   updateFleetApplication,
 } from '@/lib/fleet-application-api'
 import { can } from '@/lib/permissions'
@@ -28,6 +29,7 @@ vi.mock('@/lib/fleet-application-api', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getFleetApplications: vi.fn(),
   getGvmAccounts: vi.fn(),
+  getStations: vi.fn(),
   clearFleetApplication: vi.fn(),
   decideFleetApplication: vi.fn(),
   getMailboxStatus: vi.fn(),
@@ -104,6 +106,10 @@ function renderPanel() {
 beforeEach(() => {
   vi.mocked(getMailboxStatus).mockResolvedValue({ ...WORKING })
   vi.mocked(getGvmAccounts).mockResolvedValue(['Example Haulage', 'Other Co'])
+  vi.mocked(getStations).mockResolvedValue([
+    { stationName: 'Rankin', csoCode: '30901' },
+    { stationName: 'Springfield', csoCode: '30900' },
+  ])
 })
 
 afterEach(() => {
@@ -194,11 +200,14 @@ describe('FleetApplicationsPanel', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).queryByLabelText(/Address/)).toBeNull()
-    expect(
-      within(dialog).getByRole<HTMLButtonElement>('button', {
-        name: 'Yes, approve',
-      }).disabled,
-    ).toBe(false)
+    await within(dialog).findByRole('option', { name: 'Rankin' })
+    await waitFor(() =>
+      expect(
+        within(dialog).getByRole<HTMLButtonElement>('button', {
+          name: 'Yes, approve',
+        }).disabled,
+      ).toBe(false),
+    )
   })
 
   it('does nothing when the confirmation is cancelled', async () => {
@@ -317,11 +326,10 @@ describe('FleetApplicationsPanel', () => {
       }),
     ])
     renderPanel()
-    expect(
-      await screen.findByText(
-        /Sage customer C00411 created, CStoreOffice customer created, approval email not sent yet/,
-      ),
-    ).toBeTruthy()
+    const steps = within(await screen.findByLabelText('Approval progress'))
+    expect(steps.getByText(/Sage Intacct customer created \(C00411\)/)).toBeTruthy()
+    expect(steps.getByText(/CStoreOffice customer created/)).toBeTruthy()
+    expect(steps.getByText('Approval email')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
     const dialog = await screen.findByRole('dialog')
     expect(
@@ -488,7 +496,9 @@ describe('FleetApplicationsPanel', () => {
       })
     fillAddress(dialog)
     await within(dialog).findByRole('option', { name: 'Example Haulage' })
+    await within(dialog).findByRole('option', { name: 'Rankin' })
     expect(confirm.disabled).toBe(true)
+    type('Station', 'Springfield')
     type('GVM account', 'Example Haulage')
     type('Weekly credit limit (optional)', '5000')
     type('Card 1 last digits', '1901')
@@ -503,7 +513,8 @@ describe('FleetApplicationsPanel', () => {
         address: '12 Main St',
         province: 'Ontario',
         approval: {
-          station: 'Springfield, BC',
+          station: 'Springfield',
+          csoCode: '30900',
           creditLimit: '5000',
           gvmAccount: 'Example Haulage',
           cards: [
@@ -610,5 +621,102 @@ describe('FleetApplicationsPanel', () => {
         ),
       ).toBeTruthy()
     })
+  })
+})
+
+describe('FleetApplicationsPanel approval progress', () => {
+  const approved = (over: Record<string, unknown> = {}) =>
+    app({
+      status: 'approved',
+      sageCustomerId: 'C00411',
+      csoCustomerNumber: '411',
+      csoCreatedAt: '2026-12-21T15:00:00.000Z',
+      emailsSent: {
+        approved: '2026-12-21T15:05:00.000Z',
+        declined: null,
+        extended: null,
+      },
+      approval: {
+        station: 'Springfield',
+        csoCode: '30900',
+        creditLimit: null,
+        gvmAccount: 'Example Haulage',
+        cards: [
+          {
+            number: '7776890000001901',
+            driverName: 'Jane',
+            vehicle: '',
+            makeModel: '',
+            gvmCreatedAt: '2026-12-21T15:03:00.000Z',
+          },
+        ],
+      },
+      ...over,
+    })
+
+  it('lists every step done once the approval and the price book push finished', async () => {
+    vi.mocked(getFleetApplications).mockResolvedValue([
+      approved({
+        pricebook: {
+          jobId: 'j1',
+          state: 'done',
+          startedAt: null,
+          finishedAt: null,
+          warned: false,
+          error: '',
+        },
+      }),
+    ])
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: /^Approved/ }))
+    const steps = within(await screen.findByLabelText('Approval progress'))
+    for (const text of [
+      /Sage Intacct customer created \(C00411\)/,
+      /CStoreOffice customer created \(#411\)/,
+      /Price book pushed for Springfield/,
+      /GVM cards created \(1 of 1\)/,
+      /Approval email sent/,
+    ])
+      expect(steps.getByText(text)).toBeTruthy()
+  })
+
+  it('shows the price book push as running, and keeps following it', async () => {
+    vi.mocked(getFleetApplications).mockResolvedValue([
+      approved({
+        pricebook: {
+          jobId: 'j1',
+          state: 'running',
+          startedAt: null,
+          finishedAt: null,
+          warned: false,
+          error: '',
+        },
+      }),
+    ])
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: /^Approved/ }))
+    expect(
+      await screen.findByText(/Price book push for Springfield is running/),
+    ).toBeTruthy()
+  })
+
+  it('says plainly when the price book was not pushed', async () => {
+    vi.mocked(getFleetApplications).mockResolvedValue([
+      approved({
+        pricebook: {
+          jobId: '',
+          state: 'failed',
+          startedAt: null,
+          finishedAt: null,
+          warned: false,
+          error: 'not_started',
+        },
+      }),
+    ])
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: /^Approved/ }))
+    expect(
+      await screen.findByText(/Price book was not pushed for Springfield/),
+    ).toBeTruthy()
   })
 })

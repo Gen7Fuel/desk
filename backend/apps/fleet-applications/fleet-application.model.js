@@ -52,6 +52,7 @@ const FleetApplicationSchema = new mongoose.Schema(
     // A card with gvmCreatedAt exists in GVM and is not created again.
     approval: {
       station: { type: String, default: '' },
+      csoCode: { type: String, default: '' },
       creditLimit: { type: Number, default: null },
       gvmAccount: { type: String, default: '' },
       cards: [
@@ -64,6 +65,19 @@ const FleetApplicationSchema = new mongoose.Schema(
           gvmCreatedAt: { type: Date, default: null },
         },
       ],
+    },
+    // The price book push to the station's registers. It runs in CStoreOffice for 2 to 10 minutes after
+    // Hub starts it, so Desk asks Hub how it is going. 'unknown' means Hub lost track of it.
+    pricebook: {
+      jobId: { type: String, default: '' },
+      state: { type: String, enum: ['idle', 'running', 'done', 'failed', 'unknown'], default: 'idle' },
+      startedAt: { type: Date, default: null },
+      finishedAt: { type: Date, default: null },
+      checkedAt: { type: Date, default: null },
+      warned: { type: Boolean, default: false },
+      // false when CStoreOffice had nothing waiting to push.
+      pushed: { type: Boolean, default: true },
+      error: { type: String, default: '' },
     },
     // The part of an approval that runs in the background.
     approvalProgress: {

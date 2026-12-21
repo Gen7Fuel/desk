@@ -35,4 +35,24 @@ async function ensureGvmCard({ accountName, cardNumber, driverName }, deps) {
   return call('/cards', { method: 'POST', body: JSON.stringify({ accountName, cardNumber, driverName }) }, deps)
 }
 
-module.exports = { listGvmAccounts, ensureGvmCard }
+// The sites Hub knows, with their CStoreOffice codes.
+async function listStations(deps) {
+  return (await call('/stations', { method: 'GET' }, deps)).stations
+}
+
+// Starts the price book push for a site. Hub answers at once; the push runs 2 to 10 minutes.
+async function startPricebook(csoCode, deps) {
+  return (await call('/pricebook', { method: 'POST', body: JSON.stringify({ csoCode }) }, deps)).job
+}
+
+// null when Hub no longer knows the push (for example after a Hub restart).
+async function getPricebook(jobId, deps) {
+  try {
+    return (await call(`/pricebook/${encodeURIComponent(jobId)}`, { method: 'GET' }, deps)).job
+  } catch (err) {
+    if (err.code === 'unknown_job') return null
+    throw err
+  }
+}
+
+module.exports = { listGvmAccounts, ensureGvmCard, listStations, startPricebook, getPricebook }

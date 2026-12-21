@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type {
   ApprovalInput,
@@ -11,6 +11,7 @@ import type {
 import {
   FLEET_APPLICATION_STATUS_LABELS,
   PROVINCES,
+  approvalChecklist,
   approvalState,
   clearFleetApplication,
   decideFleetApplication,
@@ -20,6 +21,7 @@ import {
   getFleetApplications,
   getGvmAccounts,
   getMailboxStatus,
+  getStations,
   updateFleetApplication,
 } from '@/lib/fleet-application-api'
 import { can } from '@/lib/permissions'
@@ -407,9 +409,7 @@ function DecisionDialog({
   const addressMissing = needsAddress && (!address.trim() || !province)
 
   const isApproval = kind === 'approve'
-  const [station, setStation] = useState(
-    application.approval?.station || application.mainStation,
-  )
+  const [station, setStation] = useState(application.approval?.station ?? '')
   const [creditLimit, setCreditLimit] = useState(
     String(application.approval?.creditLimit ?? ''),
   )
@@ -425,9 +425,27 @@ function DecisionDialog({
     retry: false,
   })
   const accountNames = accounts.data ?? []
+  const stations = useQuery({
+    queryKey: ['fleet-stations'],
+    queryFn: getStations,
+    enabled: isApproval,
+    retry: false,
+  })
+  const stationList = stations.data ?? []
+  // Pick the station the customer named in the form, when it is the same name.
+  useEffect(() => {
+    if (station || !stationList.length) return
+    const wanted = application.mainStation.trim().toLowerCase()
+    const match = stationList.find(
+      (s) => wanted && s.stationName.trim().toLowerCase() === wanted,
+    )
+    if (match) setStation(match.stationName)
+  }, [station, stationList, application.mainStation])
+  const csoCode =
+    stationList.find((s) => s.stationName === station)?.csoCode ?? ''
   const cardsMissing = cards.some((c) => c.ending.length < 4)
   const approvalMissing =
-    isApproval && (!station.trim() || !gvmAccount || cardsMissing)
+    isApproval && (!csoCode || !gvmAccount || cardsMissing)
 
   const run = useMutation({
     mutationFn: (linkExisting: boolean) =>
@@ -438,6 +456,7 @@ function DecisionDialog({
         ...(isApproval && {
           approval: {
             station,
+            csoCode,
             creditLimit,
             gvmAccount,
             cards: cards.map(({ ending, driverName, vehicle, makeModel }) => ({
@@ -526,13 +545,37 @@ function DecisionDialog({
           {isApproval && (
             <div className="space-y-3 pt-1">
               <div className="grid grid-cols-3 gap-3">
-                <Field
-                  id="fleet-station"
-                  label="Station"
-                  value={station}
-                  disabled={run.isPending}
-                  onChange={(e) => setStation(e.target.value)}
-                />
+                <div className="grid gap-1">
+                  <Label htmlFor="fleet-station">Station</Label>
+                  <select
+                    id="fleet-station"
+                    className="h-9 rounded-md border bg-background px-3 text-sm"
+                    value={station}
+                    disabled={run.isPending || stations.isFetching}
+                    onChange={(e) => setStation(e.target.value)}
+                  >
+                    <option value="">
+                      {stations.isFetching
+                        ? 'Loading stations…'
+                        : 'Select station…'}
+                    </option>
+                    {stationList.map((s) => (
+                      <option key={s.csoCode} value={s.stationName}>
+                        {s.stationName}
+                      </option>
+                    ))}
+                  </select>
+                  {application.mainStation && (
+                    <p className="text-xs text-muted-foreground">
+                      The form says: {application.mainStation}
+                    </p>
+                  )}
+                  {stations.isError && (
+                    <p className="text-xs text-destructive">
+                      {stations.error.message}
+                    </p>
+                  )}
+                </div>
                 <Field
                   id="fleet-limit"
                   label="Weekly credit limit (optional)"
@@ -659,6 +702,38 @@ function DecisionDialog({
   )
 }
 
+const PROGRESS_MARK = {
+  done: '✓',
+  running: '…',
+  failed: '✗',
+  waiting: '○',
+} as const
+
+const PROGRESS_STYLE = {
+  done: 'text-green-700',
+  running: 'text-blue-700',
+  failed: 'text-destructive',
+  waiting: 'text-muted-foreground',
+} as const
+
+// What has been done for an approval, so AR can see how far it got.
+function ProgressList({ application }: { application: FleetApplication }) {
+  const items = approvalChecklist(application)
+  if (!items) return null
+  return (
+    <ul className="mt-1 space-y-0.5" aria-label="Approval progress">
+      {items.map((item) => (
+        <li key={item.key} className={`text-xs ${PROGRESS_STYLE[item.state]}`}>
+          <span aria-hidden className="mr-1 inline-block w-3">
+            {PROGRESS_MARK[item.state]}
+          </span>
+          {item.text}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function ClearDialog({
   application,
   onClose,
@@ -732,7 +807,11 @@ export function FleetApplicationsPanel() {
     queryFn: getFleetApplications,
     // Follow an approval that is running in the background.
     refetchInterval: (query) =>
-      query.state.data?.some((a) => approvalState(a)?.running) ? 4000 : false,
+      query.state.data?.some(
+        (a) => approvalState(a)?.running || a.pricebook?.state === 'running',
+      )
+        ? 4000
+        : false,
   })
 
   const [decision, setDecision] = useState<{
@@ -817,15 +896,7 @@ export function FleetApplicationsPanel() {
                 </TableCell>
                 <TableCell>
                   {a.companyName || '—'}
-                  {a.sageCustomerId && a.status !== 'approved' && (
-                    <div className="text-xs text-amber-700">
-                      Sage customer {a.sageCustomerId} created
-                      {a.csoCreatedAt
-                        ? ', CStoreOffice customer created'
-                        : ', CStoreOffice customer not created yet'}
-                      , approval email not sent yet
-                    </div>
-                  )}
+                  <ProgressList application={a} />
                   {approvalState(a) && (
                     <div
                       className={`text-xs ${approvalState(a)?.running ? 'text-blue-700' : 'text-destructive'}`}

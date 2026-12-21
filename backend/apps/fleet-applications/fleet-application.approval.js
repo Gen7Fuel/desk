@@ -22,7 +22,10 @@ function fullCardNumber(ending) {
  */
 function buildApproval(input, previous = {}) {
   const station = text(input?.station, 100)
-  if (!station) throw invalid('Enter the station.')
+  if (!station) throw invalid('Choose the station.')
+  // The CStoreOffice code of the station, from Hub's site settings.
+  const csoCode = text(input?.csoCode, 10)
+  if (!/^\d{3,8}$/.test(csoCode)) throw invalid('Choose the station from the list, so its CStoreOffice code is known.')
 
   const rawLimit = String(input?.creditLimit ?? '').replace(/[$,\s]/g, '')
   const creditLimit = rawLimit === '' ? null : Number(rawLimit)
@@ -59,7 +62,7 @@ function buildApproval(input, previous = {}) {
   const missing = [...done.keys()].find((number) => !seen.has(number))
   if (missing) throw invalid(`Card ${missing} was already created in GVM, so it has to stay in the list.`)
 
-  return { station, creditLimit, gvmAccount, cards }
+  return { station, csoCode, creditLimit, gvmAccount, cards }
 }
 
 module.exports = { CARD_PREFIX, MIN_DIGITS, MAX_DIGITS, fullCardNumber, buildApproval }

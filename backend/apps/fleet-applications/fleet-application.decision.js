@@ -3,9 +3,11 @@
 // Order of work, and what a retry does:
 //   1. Approve only: make sure the Sage customer exists (never creates a second one).
 //   2. Approve only: create the customer in CStoreOffice through Hub (once).
-//   3. Approve only: create each fleet card in GVM, with its PIN, through Hub (once).
-//   4. Send the email for that decision (never sends the same one twice).
-//   5. Only after the email went out, record the new status.
+//   3. Approve only: start the price book push for the station through Hub (once). It runs on in the
+//      background for minutes; Desk follows it (see fleet-application.pricebook.js) and it never holds up the rest.
+//   4. Approve only: create each fleet card in GVM, with its PIN, through Hub (once).
+//   5. Send the email for that decision (never sends the same one twice).
+//   6. Only after the email went out, record the new status.
 // Each finished step is recorded, so a retry skips it: if step 3 fails the Sage and
 // CStoreOffice customers and the cards already made are kept, and only the rest runs.
 // Steps 2-5 of an approval can take minutes, so the web request runs them in the background.
@@ -13,7 +15,7 @@
 const FleetApplication = require('./fleet-application.model')
 const { ensureSageCustomer } = require('./fleet-application.sage')
 const { createCsoCustomer } = require('./fleet-application.cso')
-const { ensureGvmCard } = require('./fleet-application.gvm')
+const { ensureGvmCard, startPricebook } = require('./fleet-application.gvm')
 const { buildApproval } = require('./fleet-application.approval')
 const { isEmailReady, renderEmail } = require('./fleet-application.emails')
 const { sendDecisionEmail } = require('./fleet-application.mailer')
@@ -31,7 +33,7 @@ const problem = (status, message, extra = {}) => Object.assign(new Error(message
 
 async function decide(
   { id, decision, linkExisting = false, reviewer = '', address = '', province = '', approval: typed },
-  { model = FleetApplication, ensureCustomer = ensureSageCustomer, createCso = createCsoCustomer, ensureCard = ensureGvmCard, send = sendDecisionEmail, render = renderEmail, ready = isEmailReady, now = () => new Date(), background = false } = {},
+  { model = FleetApplication, ensureCustomer = ensureSageCustomer, createCso = createCsoCustomer, ensureCard = ensureGvmCard, startBook = startPricebook, send = sendDecisionEmail, render = renderEmail, ready = isEmailReady, now = () => new Date(), background = false } = {},
 ) {
   const rule = DECISIONS[decision]
   if (!rule) throw problem(400, 'Unknown decision.')
@@ -110,6 +112,21 @@ async function decide(
         { _id: id },
         { address: useAddress, province: useProvince, csoCustomerNumber: cso.customerNumber, csoCreatedAt: now() },
       )
+    }
+
+    if (approval && !app.pricebook?.jobId) {
+      await step('Starting the price book push')
+      try {
+        const job = await startBook(approval.csoCode)
+        await model.updateOne(
+          { _id: id },
+          { pricebook: { jobId: job.id, state: 'running', startedAt: now(), finishedAt: null, checkedAt: null, warned: false, error: '' } },
+        )
+      } catch (err) {
+        // The price book can be pushed by hand in CStoreOffice, so this never stops the approval.
+        console.error('[fleet-applications] price book push did not start:', err.message)
+        await model.updateOne({ _id: id }, { pricebook: { jobId: '', state: 'failed', startedAt: now(), finishedAt: now(), checkedAt: now(), warned: false, error: 'not_started' } })
+      }
     }
 
     if (approval) {

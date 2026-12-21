@@ -5,13 +5,14 @@ const { authenticate, requirePermission } = require('../../middleware/auth')
 
 const { getStatus } = require('./fleet-application.mailbox')
 const { decide } = require('./fleet-application.decision')
-const { listGvmAccounts } = require('./fleet-application.gvm')
+const { listGvmAccounts, listStations } = require('./fleet-application.gvm')
+const { refreshAll } = require('./fleet-application.pricebook')
 
 const PERM = 'hub.fleetApplications'
 
 router.get('/fleet-applications', authenticate, requirePermission(PERM, 'read'), async (req, res) => {
   const applications = await FleetApplication.find({ clearedAt: null }).sort({ receivedAt: -1 })
-  res.json(applications)
+  res.json(await refreshAll(applications))
 })
 
 router.get('/fleet-applications/mailbox-status', authenticate, requirePermission(PERM, 'read'), (req, res) => {
@@ -24,6 +25,16 @@ router.get('/fleet-applications/gvm-accounts', authenticate, requirePermission(P
     res.json({ accounts: await listGvmAccounts() })
   } catch (err) {
     console.error('[fleet-applications] could not list GVM accounts:', err.message)
+    res.status(502).json({ error: err.message })
+  }
+})
+
+// The stations, with their CStoreOffice codes, for the approval window.
+router.get('/fleet-applications/stations', authenticate, requirePermission(PERM, 'update'), async (req, res) => {
+  try {
+    res.json({ stations: await listStations() })
+  } catch (err) {
+    console.error('[fleet-applications] could not list stations:', err.message)
     res.status(502).json({ error: err.message })
   }
 })
