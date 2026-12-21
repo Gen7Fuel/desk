@@ -188,6 +188,18 @@ describe('createSageCustomerClient', () => {
     expect(err.safeToRetry).toBe(true)
   })
 
+  it('reads Intacct\'s reason when it is nested in the result, with its details', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const f = fakeFetch({
+      'oauth2/token': TOKEN,
+      'objects/accounts-receivable/customer': () => json({ 'ia::result': { 'ia::error': { message: 'Invalid value', details: [{ message: 'term 7 Days not found' }] } } }, 400),
+    })
+    const err = await createSageCustomerClient(opts(f)).create(APP).catch((e) => e)
+    expect(err.message).toContain('Invalid value')
+    expect(err.message).toContain('term 7 Days not found')
+    expect(err.httpStatus).toBe(400)
+  })
+
   it('treats a network failure as not safe to retry', async () => {
     const f = vi.fn().mockResolvedValueOnce(TOKEN()).mockRejectedValueOnce(new Error('socket hang up'))
     const err = await createSageCustomerClient(opts(f)).create(APP).catch((e) => e)

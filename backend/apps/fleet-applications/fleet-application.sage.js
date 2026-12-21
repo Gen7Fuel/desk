@@ -82,7 +82,12 @@ function createSageCustomerClient({
     }
     const data = await response.json().catch(() => null)
     if (!response.ok) {
-      const detail = data?.['ia::error']?.message
+      // Intacct puts its reason at the top, or inside the result, with more lines under "details".
+      const reason = data?.['ia::error'] ?? data?.['ia::result']?.['ia::error'] ?? data?.error
+      const detail = [reason?.message, reason?.description, ...(Array.isArray(reason?.details) ? reason.details.map((d) => d?.message) : [])]
+        .filter(Boolean)
+        .join(' ')
+      console.error('[fleet-applications] Sage answered', response.status, path, JSON.stringify(data)?.slice(0, 1500))
       throw fail(`Sage Intacct rejected the request${detail ? `: ${detail}` : '.'}`, {
         safeToRetry: [400, 401, 403, 404, 422].includes(response.status),
         httpStatus: response.status,
