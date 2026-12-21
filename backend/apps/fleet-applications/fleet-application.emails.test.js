@@ -1,10 +1,23 @@
 const { TEMPLATES, escapeHtml, isEmailReady, renderEmail } = require('./fleet-application.emails')
 
 describe('emails', () => {
-  it('can send the decline and extend emails; approve has no wording yet', () => {
-    for (const kind of ['declined', 'extended']) expect(isEmailReady(kind, TEMPLATES)).toBe(true)
-    expect(isEmailReady('approved', TEMPLATES)).toBe(false)
-    expect(renderEmail('approved', {}, TEMPLATES)).toBeNull()
+  it('can send all three emails', () => {
+    for (const kind of ['approved', 'declined', 'extended']) expect(isEmailReady(kind, TEMPLATES)).toBe(true)
+    expect(renderEmail('nothing', {}, TEMPLATES)).toBeNull()
+  })
+
+  it('writes the approval email with the logo and this customer\'s welcome letter', () => {
+    const app = {
+      name: 'Jane Example',
+      companyName: 'Example Haulage Ltd',
+      approval: { station: 'Springfield', creditLimit: 5000, cards: [{ number: '7776890000001901', driverName: 'Jane', vehicle: 'AB1', makeModel: 'Ford' }] },
+    }
+    const email = renderEmail('approved', { app })
+    expect(email.subject).toBe('New Gen7 LP BAP Customer Account Information')
+    expect(email.html).toContain('Good Day Jane Example,')
+    expect(email.html).toContain('has been approved and activated')
+    expect(email.attachments.map((a) => a.name)).toEqual(['image001.png', 'Station Fleet Customer Welcome Letter.docx'])
+    expect(Buffer.from(email.attachments[1].contentBytes, 'base64').subarray(0, 2).toString()).toBe('PK')
   })
 
   it('writes the decline email to the applicant by name, with the logo inside it', () => {

@@ -48,6 +48,45 @@ const FleetApplicationSchema = new mongoose.Schema(
     clearedAt: { type: Date, default: null },
     clearedBy: { type: String, default: '' },
 
+    // What AR typed to approve: station, credit limit, GVM account and the new cards.
+    // A card with gvmCreatedAt exists in GVM and is not created again.
+    approval: {
+      station: { type: String, default: '' },
+      csoCode: { type: String, default: '' },
+      creditLimit: { type: Number, default: null },
+      gvmAccount: { type: String, default: '' },
+      cards: [
+        {
+          _id: false,
+          number: String,
+          driverName: String,
+          vehicle: String,
+          makeModel: String,
+          gvmCreatedAt: { type: Date, default: null },
+        },
+      ],
+    },
+    // The price book push to the station's registers. It runs in CStoreOffice for 2 to 10 minutes after
+    // Hub starts it, so Desk asks Hub how it is going. 'unknown' means Hub lost track of it.
+    pricebook: {
+      jobId: { type: String, default: '' },
+      state: { type: String, enum: ['idle', 'running', 'done', 'failed', 'unknown'], default: 'idle' },
+      startedAt: { type: Date, default: null },
+      finishedAt: { type: Date, default: null },
+      checkedAt: { type: Date, default: null },
+      warned: { type: Boolean, default: false },
+      // false when CStoreOffice had nothing waiting to push.
+      pushed: { type: Boolean, default: true },
+      error: { type: String, default: '' },
+    },
+    // The part of an approval that runs in the background.
+    approvalProgress: {
+      state: { type: String, enum: ['idle', 'running', 'failed'], default: 'idle' },
+      step: { type: String, default: '' },
+      error: { type: String, default: '' },
+      updatedAt: { type: Date, default: null },
+    },
+
     // When each decision email was sent. A value means it must never be sent again.
     emailsSent: {
       approved: { type: Date, default: null },

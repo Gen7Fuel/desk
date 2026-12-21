@@ -17,7 +17,9 @@ import {
   clearFleetApplication,
   decideFleetApplication,
   getFleetApplications,
+  getGvmAccounts,
   getMailboxStatus,
+  getStations,
   updateFleetApplication,
 } from '@/lib/fleet-application-api'
 import { can } from '@/lib/permissions'
@@ -26,6 +28,8 @@ vi.mock('@/lib/permissions', () => ({ can: vi.fn(() => true) }))
 vi.mock('@/lib/fleet-application-api', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getFleetApplications: vi.fn(),
+  getGvmAccounts: vi.fn(),
+  getStations: vi.fn(),
   clearFleetApplication: vi.fn(),
   decideFleetApplication: vi.fn(),
   getMailboxStatus: vi.fn(),
@@ -62,6 +66,22 @@ function app(overrides: Partial<FleetApplication> = {}): FleetApplication {
   }
 }
 
+// Card details already typed, so only the address is left to fill in.
+const READY = {
+  station: 'Springfield',
+  creditLimit: null,
+  gvmAccount: 'Example Haulage',
+  cards: [
+    {
+      number: '7776890000001901',
+      driverName: 'Jane',
+      vehicle: '',
+      makeModel: '',
+      gvmCreatedAt: null,
+    },
+  ],
+}
+
 const WORKING = {
   configured: true,
   lastCheckedAt: '2026-12-17T20:05:00.000Z',
@@ -85,6 +105,11 @@ function renderPanel() {
 
 beforeEach(() => {
   vi.mocked(getMailboxStatus).mockResolvedValue({ ...WORKING })
+  vi.mocked(getGvmAccounts).mockResolvedValue(['Example Haulage', 'Other Co'])
+  vi.mocked(getStations).mockResolvedValue([
+    { stationName: 'Rankin', csoCode: '30901' },
+    { stationName: 'Springfield', csoCode: '30900' },
+  ])
 })
 
 afterEach(() => {
@@ -127,7 +152,9 @@ describe('FleetApplicationsPanel', () => {
   }
 
   it('asks to confirm before doing anything, and approves only after Confirm', async () => {
-    vi.mocked(getFleetApplications).mockResolvedValue([app()])
+    vi.mocked(getFleetApplications).mockResolvedValue([
+      app({ approval: READY }),
+    ])
     vi.mocked(decideFleetApplication).mockResolvedValue(
       app({ status: 'approved' }),
     )
@@ -149,11 +176,15 @@ describe('FleetApplicationsPanel', () => {
 
     fireEvent.click(confirm)
     await waitFor(() =>
-      expect(decideFleetApplication).toHaveBeenCalledWith('a1', 'approve', {
-        linkExisting: false,
-        address: '12 Main St',
-        province: 'Ontario',
-      }),
+      expect(decideFleetApplication).toHaveBeenCalledWith(
+        'a1',
+        'approve',
+        expect.objectContaining({
+          linkExisting: false,
+          address: '12 Main St',
+          province: 'Ontario',
+        }),
+      ),
     )
   })
 
@@ -162,42 +193,21 @@ describe('FleetApplicationsPanel', () => {
       app({
         sageCustomerId: 'C00411',
         csoCreatedAt: '2026-12-18T15:00:00.000Z',
+        approval: READY,
       }),
     ])
     renderPanel()
     fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).queryByLabelText(/Address/)).toBeNull()
-    expect(
-      within(dialog).getByRole<HTMLButtonElement>('button', {
-        name: 'Yes, approve',
-      }).disabled,
-    ).toBe(false)
-  })
-
-  it('when CStoreOffice fails after Sage, says so and keeps what was typed for the retry', async () => {
-    vi.mocked(getFleetApplications).mockResolvedValue([app()])
-    vi.mocked(decideFleetApplication).mockRejectedValueOnce(
-      Object.assign(new DecisionError('CStoreOffice: login failed'), {
-        code: 'cso_failed',
-        sageCustomerId: 'C00411',
-      }),
+    await within(dialog).findByRole('option', { name: 'Rankin' })
+    await waitFor(() =>
+      expect(
+        within(dialog).getByRole<HTMLButtonElement>('button', {
+          name: 'Yes, approve',
+        }).disabled,
+      ).toBe(false),
     )
-    renderPanel()
-    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
-    const dialog = await screen.findByRole('dialog')
-    fillAddress(dialog)
-    fireEvent.click(
-      within(dialog).getByRole('button', { name: 'Yes, approve' }),
-    )
-
-    const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toMatch(/login failed/)
-    expect(alert.textContent).toMatch(/C00411.*no email was sent/)
-    expect(
-      within(dialog).getByLabelText<HTMLInputElement>(/Address/).value,
-    ).toBe('12 Main St')
-    expect(within(dialog).getByRole('button', { name: 'Retry' })).toBeTruthy()
   })
 
   it('does nothing when the confirmation is cancelled', async () => {
@@ -269,7 +279,9 @@ describe('FleetApplicationsPanel', () => {
   })
 
   it('asks before linking when the customer already exists in Sage', async () => {
-    vi.mocked(getFleetApplications).mockResolvedValue([app()])
+    vi.mocked(getFleetApplications).mockResolvedValue([
+      app({ approval: READY }),
+    ])
     const exists = Object.assign(new DecisionError('exists'), {
       code: 'sage_customer_exists',
       existing: [
@@ -294,40 +306,16 @@ describe('FleetApplicationsPanel', () => {
       screen.getByRole('button', { name: 'Link existing and send email' }),
     )
     await waitFor(() =>
-      expect(decideFleetApplication).toHaveBeenLastCalledWith('a1', 'approve', {
-        linkExisting: true,
-        address: '12 Main St',
-        province: 'Ontario',
-      }),
-    )
-  })
-
-  it('when the email fails after the Sage customer was created, says so and retries only the email', async () => {
-    vi.mocked(getFleetApplications).mockResolvedValue([app()])
-    const failed = Object.assign(
-      new DecisionError(
-        'Microsoft refused permission to send from the ar@ mailbox.',
+      expect(decideFleetApplication).toHaveBeenLastCalledWith(
+        'a1',
+        'approve',
+        expect.objectContaining({
+          linkExisting: true,
+          address: '12 Main St',
+          province: 'Ontario',
+        }),
       ),
-      {
-        code: 'email_failed',
-        sageCustomerId: 'C00411',
-      },
     )
-    vi.mocked(decideFleetApplication).mockRejectedValueOnce(failed)
-    renderPanel()
-    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
-    const emailDialog = await screen.findByRole('dialog')
-    fillAddress(emailDialog)
-    fireEvent.click(
-      within(emailDialog).getByRole('button', { name: 'Yes, approve' }),
-    )
-
-    expect(await screen.findByRole('alert')).toBeTruthy()
-    expect(screen.getByRole('alert').textContent).toMatch(/refused permission/)
-    expect(screen.getByRole('alert').textContent).toMatch(
-      /C00411.*only retries the email/,
-    )
-    expect(screen.getByRole('button', { name: 'Retry email' })).toBeTruthy()
   })
 
   it('tells the user the Sage customer exists when only the email is left to send', async () => {
@@ -338,15 +326,14 @@ describe('FleetApplicationsPanel', () => {
       }),
     ])
     renderPanel()
-    expect(
-      await screen.findByText(
-        /Sage customer C00411 created, CStoreOffice customer created, approval email not sent yet/,
-      ),
-    ).toBeTruthy()
+    const steps = within(await screen.findByLabelText('Approval progress'))
+    expect(steps.getByText(/Sage Intacct customer created \(C00411\)/)).toBeTruthy()
+    expect(steps.getByText(/CStoreOffice customer created/)).toBeTruthy()
+    expect(steps.getByText('Approval email')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
     const dialog = await screen.findByRole('dialog')
     expect(
-      within(dialog).getByText(/will only send the approval email/),
+      within(dialog).getByText(/create any missing GVM cards/),
     ).toBeTruthy()
   })
 
@@ -494,6 +481,104 @@ describe('FleetApplicationsPanel', () => {
     expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull()
   })
 
+  it('collects the card details, adding as many cards as needed', async () => {
+    vi.mocked(getFleetApplications).mockResolvedValue([app()])
+    vi.mocked(decideFleetApplication).mockResolvedValue(app())
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
+    const dialog = await screen.findByRole('dialog')
+    const confirm = within(dialog).getByRole<HTMLButtonElement>('button', {
+      name: 'Yes, approve',
+    })
+    const type = (label: string, value: string) =>
+      fireEvent.change(within(dialog).getByLabelText(label), {
+        target: { value },
+      })
+    fillAddress(dialog)
+    await within(dialog).findByRole('option', { name: 'Example Haulage' })
+    await within(dialog).findByRole('option', { name: 'Rankin' })
+    expect(confirm.disabled).toBe(true)
+    type('Station', 'Springfield')
+    type('GVM account', 'Example Haulage')
+    type('Weekly credit limit (optional)', '5000')
+    type('Card 1 last digits', '1901')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add card' }))
+    expect(confirm.disabled).toBe(true)
+    type('Card 2 last digits', '12a345')
+    expect(confirm.disabled).toBe(false)
+    fireEvent.click(confirm)
+    await waitFor(() =>
+      expect(decideFleetApplication).toHaveBeenCalledWith('a1', 'approve', {
+        linkExisting: false,
+        address: '12 Main St',
+        province: 'Ontario',
+        approval: {
+          station: 'Springfield',
+          csoCode: '30900',
+          creditLimit: '5000',
+          gvmAccount: 'Example Haulage',
+          cards: [
+            { ending: '1901', driverName: '', vehicle: '', makeModel: '' },
+            { ending: '12345', driverName: '', vehicle: '', makeModel: '' },
+          ],
+        },
+      }),
+    )
+  })
+
+  it('shows progress and hides the buttons while an approval runs', async () => {
+    vi.mocked(getFleetApplications).mockResolvedValue([
+      app({
+        approvalProgress: {
+          state: 'running',
+          step: 'Creating GVM card 1 of 2',
+          error: '',
+          updatedAt: new Date().toISOString(),
+        },
+      }),
+    ])
+    renderPanel()
+    expect(await screen.findByText(/Creating GVM card 1 of 2/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull()
+  })
+
+  it('shows why an approval stopped, and keeps created cards fixed on retry', async () => {
+    vi.mocked(getFleetApplications).mockResolvedValue([
+      app({
+        sageCustomerId: 'C00411',
+        approval: {
+          station: 'Springfield',
+          creditLimit: null,
+          gvmAccount: 'Example Haulage',
+          cards: [
+            {
+              number: '7776890000001901',
+              driverName: 'Jane',
+              vehicle: '',
+              makeModel: '',
+              gvmCreatedAt: '2026-12-18T15:00:00.000Z',
+            },
+          ],
+        },
+        approvalProgress: {
+          state: 'failed',
+          step: '',
+          error: 'Card 7776890000001902: GVM: unclear',
+          updatedAt: '2026-12-18T15:00:00.000Z',
+        },
+      }),
+    ])
+    renderPanel()
+    expect(await screen.findByText(/Approval stopped: Card/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    const dialog = await screen.findByRole('dialog')
+    const first =
+      within(dialog).getByLabelText<HTMLInputElement>('Card 1 last digits')
+    expect(first.value).toBe('1901')
+    expect(first.disabled).toBe(true)
+  })
+
   it('shows an empty message', async () => {
     vi.mocked(getFleetApplications).mockResolvedValue([])
     renderPanel()
@@ -536,5 +621,102 @@ describe('FleetApplicationsPanel', () => {
         ),
       ).toBeTruthy()
     })
+  })
+})
+
+describe('FleetApplicationsPanel approval progress', () => {
+  const approved = (over: Record<string, unknown> = {}) =>
+    app({
+      status: 'approved',
+      sageCustomerId: 'C00411',
+      csoCustomerNumber: '411',
+      csoCreatedAt: '2026-12-21T15:00:00.000Z',
+      emailsSent: {
+        approved: '2026-12-21T15:05:00.000Z',
+        declined: null,
+        extended: null,
+      },
+      approval: {
+        station: 'Springfield',
+        csoCode: '30900',
+        creditLimit: null,
+        gvmAccount: 'Example Haulage',
+        cards: [
+          {
+            number: '7776890000001901',
+            driverName: 'Jane',
+            vehicle: '',
+            makeModel: '',
+            gvmCreatedAt: '2026-12-21T15:03:00.000Z',
+          },
+        ],
+      },
+      ...over,
+    })
+
+  it('lists every step done once the approval and the price book push finished', async () => {
+    vi.mocked(getFleetApplications).mockResolvedValue([
+      approved({
+        pricebook: {
+          jobId: 'j1',
+          state: 'done',
+          startedAt: null,
+          finishedAt: null,
+          warned: false,
+          error: '',
+        },
+      }),
+    ])
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: /^Approved/ }))
+    const steps = within(await screen.findByLabelText('Approval progress'))
+    for (const text of [
+      /Sage Intacct customer created \(C00411\)/,
+      /CStoreOffice customer created \(#411\)/,
+      /Price book pushed for Springfield/,
+      /GVM cards created \(1 of 1\)/,
+      /Approval email sent/,
+    ])
+      expect(steps.getByText(text)).toBeTruthy()
+  })
+
+  it('shows the price book push as running, and keeps following it', async () => {
+    vi.mocked(getFleetApplications).mockResolvedValue([
+      approved({
+        pricebook: {
+          jobId: 'j1',
+          state: 'running',
+          startedAt: null,
+          finishedAt: null,
+          warned: false,
+          error: '',
+        },
+      }),
+    ])
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: /^Approved/ }))
+    expect(
+      await screen.findByText(/Price book push for Springfield is running/),
+    ).toBeTruthy()
+  })
+
+  it('says plainly when the price book was not pushed', async () => {
+    vi.mocked(getFleetApplications).mockResolvedValue([
+      approved({
+        pricebook: {
+          jobId: '',
+          state: 'failed',
+          startedAt: null,
+          finishedAt: null,
+          warned: false,
+          error: 'not_started',
+        },
+      }),
+    ])
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: /^Approved/ }))
+    expect(
+      await screen.findByText(/Price book was not pushed for Springfield/),
+    ).toBeTruthy()
   })
 })

@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type {
+  ApprovalInput,
   DecisionError,
   FleetApplication,
   FleetApplicationDecision,
@@ -10,13 +11,17 @@ import type {
 import {
   FLEET_APPLICATION_STATUS_LABELS,
   PROVINCES,
+  approvalChecklist,
+  approvalState,
   clearFleetApplication,
   decideFleetApplication,
   describeWelcomeEmail,
   effectiveStatus,
   firstNationsText,
   getFleetApplications,
+  getGvmAccounts,
   getMailboxStatus,
+  getStations,
   updateFleetApplication,
 } from '@/lib/fleet-application-api'
 import { can } from '@/lib/permissions'
@@ -256,6 +261,135 @@ function ApplicationDialog({
   )
 }
 
+type CardRow = ApprovalInput['cards'][number] & {
+  key: number
+  created: boolean
+}
+
+const emptyCard = (key: number): CardRow => ({
+  key,
+  created: false,
+  ending: '',
+  driverName: '',
+  vehicle: '',
+  makeModel: '',
+})
+
+// The end of a stored card number that AR would have typed.
+const cardEnding = (number: string) =>
+  number.slice(-8).replace(/^0+(?=\d{4})/, '')
+
+function initialCards(application: FleetApplication): Array<CardRow> {
+  const saved = application.approval?.cards ?? []
+  if (!saved.length) return [emptyCard(0)]
+  return saved.map((c, key) => ({
+    key,
+    created: !!c.gvmCreatedAt,
+    ending: cardEnding(c.number),
+    driverName: c.driverName,
+    vehicle: c.vehicle,
+    makeModel: c.makeModel,
+  }))
+}
+
+function Field({
+  id,
+  label,
+  ...props
+}: { id: string; label: string } & React.ComponentProps<typeof Input>) {
+  return (
+    <div className="grid gap-1">
+      <Label htmlFor={id}>{label}</Label>
+      <Input id={id} {...props} />
+    </div>
+  )
+}
+
+function CardFields({
+  cards,
+  onChange,
+  disabled,
+}: {
+  cards: Array<CardRow>
+  onChange: (cards: Array<CardRow>) => void
+  disabled: boolean
+}) {
+  const set = (key: number, patch: Partial<CardRow>) =>
+    onChange(cards.map((c) => (c.key === key ? { ...c, ...patch } : c)))
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-sm font-medium">Fleet cards</legend>
+      {cards.map((card, i) => (
+        <div
+          key={card.key}
+          className="grid grid-cols-[1fr_1.4fr_1fr_1.4fr_auto] items-end gap-2"
+        >
+          <Field
+            id={`card-${card.key}-ending`}
+            label={`Card ${i + 1} last digits`}
+            inputMode="numeric"
+            maxLength={8}
+            value={card.ending}
+            disabled={disabled || card.created}
+            onChange={(e) =>
+              set(card.key, { ending: e.target.value.replace(/\D/g, '') })
+            }
+          />
+          <Field
+            id={`card-${card.key}-driver`}
+            label="Driver name"
+            placeholder={`Driver #${i + 1}`}
+            value={card.driverName}
+            disabled={disabled || card.created}
+            onChange={(e) => set(card.key, { driverName: e.target.value })}
+          />
+          <Field
+            id={`card-${card.key}-vehicle`}
+            label="Vehicle #"
+            value={card.vehicle}
+            disabled={disabled}
+            onChange={(e) => set(card.key, { vehicle: e.target.value })}
+          />
+          <Field
+            id={`card-${card.key}-model`}
+            label="Make & model"
+            value={card.makeModel}
+            disabled={disabled}
+            onChange={(e) => set(card.key, { makeModel: e.target.value })}
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={`Remove card ${i + 1}`}
+            disabled={disabled || card.created || cards.length === 1}
+            onClick={() => onChange(cards.filter((c) => c.key !== card.key))}
+          >
+            Remove
+          </Button>
+        </div>
+      ))}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={disabled}
+        onClick={() =>
+          onChange([
+            ...cards,
+            emptyCard(Math.max(...cards.map((c) => c.key)) + 1),
+          ])
+        }
+      >
+        Add card
+      </Button>
+      <p className="text-xs text-muted-foreground">
+        Type only the end of each card number. The PIN is its last four digits.
+      </p>
+    </fieldset>
+  )
+}
+
 function DecisionDialog({
   application,
   kind,
@@ -274,12 +408,65 @@ function DecisionDialog({
   const needsAddress = kind === 'approve' && !application.csoCreatedAt
   const addressMissing = needsAddress && (!address.trim() || !province)
 
+  const isApproval = kind === 'approve'
+  const [station, setStation] = useState(application.approval?.station ?? '')
+  const [creditLimit, setCreditLimit] = useState(
+    String(application.approval?.creditLimit ?? ''),
+  )
+  const [gvmAccount, setGvmAccount] = useState(
+    application.approval?.gvmAccount ?? '',
+  )
+  const [cards, setCards] = useState(() => initialCards(application))
+  const accountLocked = cards.some((c) => c.created)
+  const accounts = useQuery({
+    queryKey: ['fleet-gvm-accounts'],
+    queryFn: getGvmAccounts,
+    enabled: isApproval,
+    retry: false,
+  })
+  const accountNames = accounts.data ?? []
+  const stations = useQuery({
+    queryKey: ['fleet-stations'],
+    queryFn: getStations,
+    enabled: isApproval,
+    retry: false,
+  })
+  const stationList = stations.data ?? []
+  // Pick the station the customer named in the form, when it is the same name.
+  useEffect(() => {
+    if (station || !stationList.length) return
+    const wanted = application.mainStation.trim().toLowerCase()
+    const match = stationList.find(
+      (s) => wanted && s.stationName.trim().toLowerCase() === wanted,
+    )
+    if (match) setStation(match.stationName)
+  }, [station, stationList, application.mainStation])
+  const csoCode =
+    stationList.find((s) => s.stationName === station)?.csoCode ?? ''
+  const cardsMissing = cards.some((c) => c.ending.length < 4)
+  const approvalMissing =
+    isApproval && (!csoCode || !gvmAccount || cardsMissing)
+
   const run = useMutation({
     mutationFn: (linkExisting: boolean) =>
       decideFleetApplication(application._id, kind, {
         linkExisting,
         address,
         province,
+        ...(isApproval && {
+          approval: {
+            station,
+            csoCode,
+            creditLimit,
+            gvmAccount,
+            cards: cards.map(({ ending, driverName, vehicle, makeModel }) => ({
+              ending,
+              driverName,
+              vehicle,
+              makeModel,
+            })),
+          },
+        }),
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['fleet-applications'] })
@@ -292,8 +479,6 @@ function DecisionDialog({
   })
 
   const existing = failure?.code === 'sage_customer_exists' ? failure : null
-  const emailFailed = failure?.code === 'email_failed'
-  const csoFailed = failure?.code === 'cso_failed'
   const name = application.companyName || application.name
 
   return (
@@ -310,8 +495,8 @@ function DecisionDialog({
           {kind === 'approve' && !application.sageCustomerId && (
             <p>
               This will create the customer in Sage Intacct and in CStoreOffice,
-              then send the {copy.email} email to {application.email} from{' '}
-              {MAILBOX_ADDRESS}.
+              create the cards in GVM, then send the {copy.email} email and
+              welcome letter to {application.email} from {MAILBOX_ADDRESS}.
             </p>
           )}
           {kind === 'approve' && application.sageCustomerId && (
@@ -319,10 +504,10 @@ function DecisionDialog({
               The customer already exists in Sage Intacct (
               {application.sageCustomerId}).{' '}
               {application.csoCreatedAt
-                ? 'It is also in CStoreOffice, so this will only'
+                ? 'It is also in CStoreOffice, so this will'
                 : 'This will create it in CStoreOffice, then'}{' '}
-              send the {copy.email} email to {application.email} from{' '}
-              {MAILBOX_ADDRESS}.
+              create any missing GVM cards and send the {copy.email} email and
+              welcome letter to {application.email} from {MAILBOX_ADDRESS}.
             </p>
           )}
           {needsAddress && (
@@ -355,6 +540,96 @@ function DecisionDialog({
                   ))}
                 </select>
               </div>
+            </div>
+          )}
+          {isApproval && (
+            <div className="space-y-3 pt-1">
+              <div className="grid grid-cols-3 gap-3">
+                <div className="grid gap-1">
+                  <Label htmlFor="fleet-station">Station</Label>
+                  <select
+                    id="fleet-station"
+                    className="h-9 rounded-md border bg-background px-3 text-sm"
+                    value={station}
+                    disabled={run.isPending || stations.isFetching}
+                    onChange={(e) => setStation(e.target.value)}
+                  >
+                    <option value="">
+                      {stations.isFetching
+                        ? 'Loading stations…'
+                        : 'Select station…'}
+                    </option>
+                    {stationList.map((s) => (
+                      <option key={s.csoCode} value={s.stationName}>
+                        {s.stationName}
+                      </option>
+                    ))}
+                  </select>
+                  {application.mainStation && (
+                    <p className="text-xs text-muted-foreground">
+                      The form says: {application.mainStation}
+                    </p>
+                  )}
+                  {stations.isError && (
+                    <p className="text-xs text-destructive">
+                      {stations.error.message}
+                    </p>
+                  )}
+                </div>
+                <Field
+                  id="fleet-limit"
+                  label="Weekly credit limit (optional)"
+                  inputMode="decimal"
+                  value={creditLimit}
+                  disabled={run.isPending}
+                  onChange={(e) => setCreditLimit(e.target.value)}
+                />
+                <div className="grid gap-1">
+                  <Label htmlFor="fleet-gvm-account">GVM account</Label>
+                  <select
+                    id="fleet-gvm-account"
+                    className="h-9 rounded-md border bg-background px-3 text-sm"
+                    value={gvmAccount}
+                    disabled={
+                      run.isPending || accounts.isFetching || accountLocked
+                    }
+                    onChange={(e) => setGvmAccount(e.target.value)}
+                  >
+                    <option value="">
+                      {accounts.isFetching
+                        ? 'Loading from GVM…'
+                        : 'Select account…'}
+                    </option>
+                    {gvmAccount && !accountNames.includes(gvmAccount) && (
+                      <option value={gvmAccount}>{gvmAccount}</option>
+                    )}
+                    {accountNames.map((a) => (
+                      <option key={a} value={a}>
+                        {a}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              {accounts.error && (
+                <p className="text-destructive" role="alert">
+                  {accounts.error.message}
+                </p>
+              )}
+              {!accounts.isFetching && (
+                <button
+                  type="button"
+                  className="text-xs underline"
+                  onClick={() => accounts.refetch()}
+                >
+                  Account missing? Create it in GVM, then reload the list
+                </button>
+              )}
+              <CardFields
+                cards={cards}
+                onChange={setCards}
+                disabled={run.isPending}
+              />
             </div>
           )}
           {kind !== 'approve' && (
@@ -393,12 +668,6 @@ function DecisionDialog({
       {failure && !existing && (
         <p className="text-sm text-destructive" role="alert">
           {failure.message}
-          {emailFailed &&
-            failure.sageCustomerId &&
-            ` The Sage customer (${failure.sageCustomerId}) and the CStoreOffice customer were created, so confirming again only retries the email.`}
-          {csoFailed &&
-            failure.sageCustomerId &&
-            ` The Sage customer (${failure.sageCustomerId}) was created and no email was sent. Confirming again only retries CStoreOffice and then sends the email.`}
         </p>
       )}
 
@@ -419,23 +688,49 @@ function DecisionDialog({
         ) : (
           <Button
             size="sm"
-            disabled={run.isPending || addressMissing}
+            disabled={run.isPending || addressMissing || approvalMissing}
             onClick={() => {
               setFailure(null)
               run.mutate(false)
             }}
           >
-            {run.isPending
-              ? 'Working…'
-              : emailFailed
-                ? 'Retry email'
-                : csoFailed
-                  ? 'Retry'
-                  : copy.confirm}
+            {run.isPending ? 'Working…' : copy.confirm}
           </Button>
         )}
       </DialogFooter>
     </div>
+  )
+}
+
+const PROGRESS_MARK = {
+  done: '✓',
+  running: '…',
+  failed: '✗',
+  waiting: '○',
+} as const
+
+const PROGRESS_STYLE = {
+  done: 'text-green-700',
+  running: 'text-blue-700',
+  failed: 'text-destructive',
+  waiting: 'text-muted-foreground',
+} as const
+
+// What has been done for an approval, so AR can see how far it got.
+function ProgressList({ application }: { application: FleetApplication }) {
+  const items = approvalChecklist(application)
+  if (!items) return null
+  return (
+    <ul className="mt-1 space-y-0.5" aria-label="Approval progress">
+      {items.map((item) => (
+        <li key={item.key} className={`text-xs ${PROGRESS_STYLE[item.state]}`}>
+          <span aria-hidden className="mr-1 inline-block w-3">
+            {PROGRESS_MARK[item.state]}
+          </span>
+          {item.text}
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -510,6 +805,13 @@ export function FleetApplicationsPanel() {
   } = useQuery({
     queryKey: ['fleet-applications'],
     queryFn: getFleetApplications,
+    // Follow an approval that is running in the background.
+    refetchInterval: (query) =>
+      query.state.data?.some(
+        (a) => approvalState(a)?.running || a.pricebook?.state === 'running',
+      )
+        ? 4000
+        : false,
   })
 
   const [decision, setDecision] = useState<{
@@ -594,13 +896,12 @@ export function FleetApplicationsPanel() {
                 </TableCell>
                 <TableCell>
                   {a.companyName || '—'}
-                  {a.sageCustomerId && a.status !== 'approved' && (
-                    <div className="text-xs text-amber-700">
-                      Sage customer {a.sageCustomerId} created
-                      {a.csoCreatedAt
-                        ? ', CStoreOffice customer created'
-                        : ', CStoreOffice customer not created yet'}
-                      , approval email not sent yet
+                  <ProgressList application={a} />
+                  {approvalState(a) && (
+                    <div
+                      className={`text-xs ${approvalState(a)?.running ? 'text-blue-700' : 'text-destructive'}`}
+                    >
+                      {approvalState(a)?.text}
                     </div>
                   )}
                   {describeWelcomeEmail(a)?.problem && (
@@ -642,6 +943,7 @@ export function FleetApplicationsPanel() {
                       Details
                     </Button>
                     {canUpdate &&
+                      !approvalState(a)?.running &&
                       (a.status === 'new' || a.status === 'extended') && (
                         <>
                           <Button
@@ -674,7 +976,7 @@ export function FleetApplicationsPanel() {
                           </Button>
                         </>
                       )}
-                    {canUpdate && (
+                    {canUpdate && !approvalState(a)?.running && (
                       <Button
                         variant="ghost"
                         size="sm"
@@ -737,7 +1039,9 @@ export function FleetApplicationsPanel() {
       >
         <DialogPortal>
           <DialogOverlay className="fixed inset-0 z-50 bg-black/50" />
-          <DialogContent className="fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-full max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border bg-background p-6 shadow-lg">
+          <DialogContent
+            className={`fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-full -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border bg-background p-6 shadow-lg ${decision?.kind === 'approve' ? 'max-w-4xl' : 'max-w-md'}`}
+          >
             {decision && (
               <DecisionDialog
                 application={decision.application}
