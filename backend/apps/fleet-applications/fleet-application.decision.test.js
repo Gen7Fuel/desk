@@ -28,6 +28,8 @@ function deps(over = {}) {
     createCso: vi.fn().mockResolvedValue({ customerNumber: '411', alreadyExists: false }),
     ensureCard: vi.fn().mockResolvedValue({ ok: true }),
     startBook: vi.fn().mockResolvedValue({ id: 'job1', state: 'running' }),
+    checkCards: vi.fn().mockImplementation(async (numbers) => numbers.map((cardNumber) => ({ cardNumber, exists: false }))),
+    ensureAccount: vi.fn().mockResolvedValue({ ok: true, created: true }),
     send: vi.fn().mockResolvedValue(undefined),
     render: vi.fn().mockReturnValue({ subject: 'Subject', html: '<p>Body</p>' }),
     ready: vi.fn().mockReturnValue(true),
@@ -327,7 +329,7 @@ describe('decide: approve and GVM cards', () => {
   })
 
   it('refuses incomplete card details before touching Sage', async () => {
-    for (const approval of [undefined, { ...APPROVAL, cards: [] }, { ...APPROVAL, station: '' }, { ...APPROVAL, csoCode: '' }, { ...APPROVAL, csoCode: '309/00' }, { ...APPROVAL, gvmAccount: '' }, { ...APPROVAL, cards: [{ ending: '12' }] }, { ...APPROVAL, cards: [{ ending: '1901' }, { ending: '1901' }] }, { ...APPROVAL, creditLimit: 'lots' }]) {
+    for (const approval of [undefined, { ...APPROVAL, station: '' }, { ...APPROVAL, csoCode: '' }, { ...APPROVAL, csoCode: '309/00' }, { ...APPROVAL, gvmAccount: '' }, { ...APPROVAL, cards: [{ ending: '12' }] }, { ...APPROVAL, cards: [{ ending: '1901' }, { ending: '1901' }] }, { ...APPROVAL, creditLimit: 'lots' }]) {
       const d = deps()
       expect((await call('approve', d, { approval }).catch((e) => e)).status).toBe(400)
       expect(d.ensureCustomer).not.toHaveBeenCalled()
@@ -344,5 +346,54 @@ describe('decide: approve and GVM cards', () => {
     finishCard({})
     await vi.waitFor(() => expect(d.model.updateOne).toHaveBeenLastCalledWith({ _id: 'a1' }, { decisionLockedAt: null }))
     expect(d.send).toHaveBeenCalledOnce()
+  })
+
+  describe('no cards, new GVM account, cards owned by someone else', () => {
+    it('approves with no cards: no GVM card work, price book still starts, email is sent', async () => {
+      const d = deps()
+      await call('approve', d, { approval: { ...APPROVAL, cards: [] } })
+      expect(d.checkCards).not.toHaveBeenCalled()
+      expect(d.ensureCard).not.toHaveBeenCalled()
+      expect(d.startBook).toHaveBeenCalledOnce()
+      expect(d.send).toHaveBeenCalledOnce()
+    })
+
+    it('creates a new GVM account after the CStoreOffice customer, with the Sage number as its code, once', async () => {
+      const d = deps()
+      await call('approve', d, { approval: { ...APPROVAL, cards: [], newGvmAccount: true, gvmAccount: 'Brand New Haulage' } })
+      expect(d.ensureAccount).toHaveBeenCalledExactlyOnceWith({ name: 'Brand New Haulage', code: '00411' })
+      expect(d.createCso.mock.invocationCallOrder[0]).toBeLessThan(d.ensureAccount.mock.invocationCallOrder[0])
+    })
+
+    it('does not create the account when an existing one was picked', async () => {
+      const d = deps()
+      await call('approve', d)
+      expect(d.ensureAccount).not.toHaveBeenCalled()
+    })
+
+    it('stops before anything is created when a card belongs to another account, naming the account', async () => {
+      const d = deps({ deps: { checkCards: vi.fn().mockResolvedValue([{ cardNumber: '7776890000001901', exists: true, accountName: 'Other Trucking' }, { cardNumber: '7776890000001902', exists: false }]) } })
+      await expect(call('approve', d)).rejects.toMatchObject({ status: 409, code: 'card_conflict', message: expect.stringContaining('Other Trucking') })
+      expect(d.ensureCustomer).not.toHaveBeenCalled()
+      expect(d.ensureCard).not.toHaveBeenCalled()
+      expect(d.send).not.toHaveBeenCalled()
+    })
+
+    it('treats a card that already exists as a conflict when the account is new', async () => {
+      const d = deps({ deps: { checkCards: vi.fn().mockResolvedValue([{ cardNumber: '7776890000001901', exists: true, accountName: 'Example Haulage' }, { cardNumber: '7776890000001902', exists: false }]) } })
+      await expect(call('approve', d, { approval: { ...APPROVAL, newGvmAccount: true } })).rejects.toMatchObject({ code: 'card_conflict' })
+    })
+
+    it('lets a card that is already on the chosen account through', async () => {
+      const d = deps({ deps: { checkCards: vi.fn().mockResolvedValue([{ cardNumber: '7776890000001901', exists: true, accountName: 'example haulage' }, { cardNumber: '7776890000001902', exists: false }]) } })
+      await call('approve', d)
+      expect(d.send).toHaveBeenCalledOnce()
+    })
+
+    it('does nothing at all when GVM cannot be asked', async () => {
+      const d = deps({ deps: { checkCards: vi.fn().mockRejectedValue(new Error('down')) } })
+      await expect(call('approve', d)).rejects.toMatchObject({ status: 502 })
+      expect(d.ensureCustomer).not.toHaveBeenCalled()
+    })
   })
 })

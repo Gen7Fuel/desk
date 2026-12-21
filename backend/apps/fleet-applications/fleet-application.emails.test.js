@@ -6,6 +6,13 @@ describe('emails', () => {
     expect(renderEmail('nothing', {}, TEMPLATES)).toBeNull()
   })
 
+  it('with no cards the approval email has no letter and does not mention one', () => {
+    const email = renderEmail('approved', { app: { name: 'Jane Example', companyName: 'Example Haulage Ltd', approval: { station: 'Springfield', creditLimit: null, cards: [] } } })
+    expect(email.html).toContain('has been approved and activated')
+    expect(email.html).not.toContain('attached letter')
+    expect(email.attachments.map((a) => a.name)).toEqual(['image001.png'])
+  })
+
   it('writes the approval email with the logo and this customer\'s welcome letter', () => {
     const app = {
       name: 'Jane Example',

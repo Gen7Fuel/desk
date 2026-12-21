@@ -55,6 +55,9 @@ const FleetApplicationSchema = new mongoose.Schema(
       csoCode: { type: String, default: '' },
       creditLimit: { type: Number, default: null },
       gvmAccount: { type: String, default: '' },
+      // The account is made in GVM by the approval, not picked from the list.
+      newGvmAccount: { type: Boolean, default: false },
+      gvmAccountReadyAt: { type: Date, default: null },
       cards: [
         {
           _id: false,

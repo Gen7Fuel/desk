@@ -15,8 +15,8 @@
 const FleetApplication = require('./fleet-application.model')
 const { ensureSageCustomer } = require('./fleet-application.sage')
 const { createCsoCustomer } = require('./fleet-application.cso')
-const { ensureGvmCard, startPricebook } = require('./fleet-application.gvm')
-const { buildApproval } = require('./fleet-application.approval')
+const { ensureGvmCard, startPricebook, checkGvmCards, ensureGvmAccount } = require('./fleet-application.gvm')
+const { buildApproval, sortCards, conflictMessage } = require('./fleet-application.approval')
 const { isEmailReady, renderEmail } = require('./fleet-application.emails')
 const { sendDecisionEmail } = require('./fleet-application.mailer')
 
@@ -33,7 +33,7 @@ const problem = (status, message, extra = {}) => Object.assign(new Error(message
 
 async function decide(
   { id, decision, linkExisting = false, reviewer = '', address = '', province = '', approval: typed },
-  { model = FleetApplication, ensureCustomer = ensureSageCustomer, createCso = createCsoCustomer, ensureCard = ensureGvmCard, startBook = startPricebook, send = sendDecisionEmail, render = renderEmail, ready = isEmailReady, now = () => new Date(), background = false } = {},
+  { model = FleetApplication, ensureCustomer = ensureSageCustomer, createCso = createCsoCustomer, ensureCard = ensureGvmCard, startBook = startPricebook, checkCards = checkGvmCards, ensureAccount = ensureGvmAccount, send = sendDecisionEmail, render = renderEmail, ready = isEmailReady, now = () => new Date(), background = false } = {},
 ) {
   const rule = DECISIONS[decision]
   if (!rule) throw problem(400, 'Unknown decision.')
@@ -71,6 +71,19 @@ async function decide(
 
     const plain = typeof app.toObject === 'function' ? app.toObject() : app
     const approval = decision === 'approve' ? buildApproval(typed, plain.approval) : null
+
+    // A card number that belongs to someone else stops everything before anything is created.
+    const toCreate = approval ? approval.cards.filter((c) => !c.gvmCreatedAt).map((c) => c.number) : []
+    if (toCreate.length) {
+      let found
+      try {
+        found = await checkCards(toCreate)
+      } catch (err) {
+        throw problem(502, `Could not check the cards in GVM, so nothing was done. ${err.message}`, { code: 'gvm_failed' })
+      }
+      const other = sortCards(found, approval.gvmAccount, approval.newGvmAccount && !approval.gvmAccountReadyAt).find((c) => c.state === 'other')
+      if (other) throw problem(409, conflictMessage(other), { code: 'card_conflict' })
+    }
 
     let customerId = ''
     if (decision === 'approve') {
@@ -112,6 +125,19 @@ async function decide(
         { _id: id },
         { address: useAddress, province: useProvince, csoCustomerNumber: cso.customerNumber, csoCreatedAt: now() },
       )
+    }
+
+    if (approval?.newGvmAccount && !approval.gvmAccountReadyAt) {
+      await step('Creating the GVM account')
+      // The code is the number part of the Sage customer ID, like the CStoreOffice customer number.
+      const code = String(customerId || app.sageCustomerId || '').replace(/\D/g, '')
+      try {
+        await ensureAccount({ name: approval.gvmAccount, code })
+      } catch (err) {
+        throw problem(502, `GVM account: ${err.message}`, { code: 'gvm_failed' })
+      }
+      approval.gvmAccountReadyAt = now()
+      await model.updateOne({ _id: id }, { approval })
     }
 
     if (approval && !app.pricebook?.jobId) {

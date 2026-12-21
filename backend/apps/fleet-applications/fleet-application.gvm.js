@@ -35,6 +35,16 @@ async function ensureGvmCard({ accountName, cardNumber, driverName }, deps) {
   return call('/cards', { method: 'POST', body: JSON.stringify({ accountName, cardNumber, driverName }) }, deps)
 }
 
+// Where each card number is in GVM today. Changes nothing.
+async function checkGvmCards(cardNumbers, deps) {
+  return (await call('/cards/check', { method: 'POST', body: JSON.stringify({ cardNumbers }) }, deps)).cards
+}
+
+// Makes sure an account with this name exists in GVM. Safe to repeat.
+async function ensureGvmAccount({ name, code }, deps) {
+  return call('/accounts', { method: 'POST', body: JSON.stringify({ name, code }) }, deps)
+}
+
 // The sites Hub knows, with their CStoreOffice codes.
 async function listStations(deps) {
   return (await call('/stations', { method: 'GET' }, deps)).stations
@@ -55,4 +65,4 @@ async function getPricebook(jobId, deps) {
   }
 }
 
-module.exports = { listGvmAccounts, ensureGvmCard, listStations, startPricebook, getPricebook }
+module.exports = { listGvmAccounts, ensureGvmCard, checkGvmCards, ensureGvmAccount, listStations, startPricebook, getPricebook }

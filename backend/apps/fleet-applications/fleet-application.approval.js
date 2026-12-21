@@ -32,10 +32,17 @@ function buildApproval(input, previous = {}) {
   if (creditLimit !== null && !(creditLimit > 0 && creditLimit < 100000000)) throw invalid('The credit limit must be a number, or left empty.')
 
   const gvmAccount = text(input?.gvmAccount, 200)
-  if (!gvmAccount) throw invalid('Choose the GVM account.')
+  if (!gvmAccount) throw invalid('Choose the GVM account, or type a name for a new one.')
+  // A new account is created in GVM during the approval. Once it exists it stays as it is.
+  const newGvmAccount = Boolean(previous?.gvmAccountReadyAt ? previous.newGvmAccount : input?.newGvmAccount)
+  if (newGvmAccount && gvmAccount.length > 100) throw invalid('The GVM account name is too long.')
+  const gvmAccountReadyAt = previous?.gvmAccountReadyAt || null
+  if (gvmAccountReadyAt && previous.gvmAccount !== gvmAccount) {
+    throw invalid(`The GVM account "${previous.gvmAccount}" was already created, so the account cannot be changed.`)
+  }
 
+  // No cards is allowed: the account is set up and no cards are made.
   const typed = Array.isArray(input?.cards) ? input.cards : []
-  if (!typed.length) throw invalid('Add at least one card.')
   if (typed.length > MAX_CARDS) throw invalid(`No more than ${MAX_CARDS} cards at once.`)
 
   const done = new Map((previous?.cards || []).filter((c) => c.gvmCreatedAt).map((c) => [c.number, c]))
@@ -62,7 +69,24 @@ function buildApproval(input, previous = {}) {
   const missing = [...done.keys()].find((number) => !seen.has(number))
   if (missing) throw invalid(`Card ${missing} was already created in GVM, so it has to stay in the list.`)
 
-  return { station, csoCode, creditLimit, gvmAccount, cards }
+  return { station, csoCode, creditLimit, gvmAccount, newGvmAccount, gvmAccountReadyAt, cards }
 }
 
-module.exports = { CARD_PREFIX, MIN_DIGITS, MAX_DIGITS, fullCardNumber, buildApproval }
+const norm = (value) => String(value ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+
+/**
+ * Looks at what GVM said about each card number and sorts it:
+ * 'free' (not in GVM), 'ours' (already on this account), 'other' (belongs to another account).
+ * With a brand-new account, a card that exists anywhere belongs to another account.
+ */
+function sortCards(found, gvmAccount, newAccount) {
+  return found.map((card) => {
+    if (!card.exists) return { number: card.cardNumber, state: 'free' }
+    const ours = !newAccount && norm(card.accountName) === norm(gvmAccount)
+    return { number: card.cardNumber, state: ours ? 'ours' : 'other', accountName: card.accountName || '' }
+  })
+}
+
+const conflictMessage = (card) => `Card ${card.number} is assigned to another account in GVM: ${card.accountName || 'unknown account'}.`
+
+module.exports = { CARD_PREFIX, MIN_DIGITS, MAX_DIGITS, fullCardNumber, buildApproval, sortCards, conflictMessage }
