@@ -14,6 +14,7 @@ import { FleetApplicationsPanel } from './FleetApplicationsPanel'
 import type { FleetApplication } from '@/lib/fleet-application-api'
 import {
   DecisionError,
+  checkGvmCards,
   clearFleetApplication,
   decideFleetApplication,
   getFleetApplications,
@@ -28,6 +29,7 @@ vi.mock('@/lib/permissions', () => ({ can: vi.fn(() => true) }))
 vi.mock('@/lib/fleet-application-api', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getFleetApplications: vi.fn(),
+  checkGvmCards: vi.fn(),
   getGvmAccounts: vi.fn(),
   getStations: vi.fn(),
   clearFleetApplication: vi.fn(),
@@ -106,6 +108,13 @@ function renderPanel() {
 beforeEach(() => {
   vi.mocked(getMailboxStatus).mockResolvedValue({ ...WORKING })
   vi.mocked(getGvmAccounts).mockResolvedValue(['Example Haulage', 'Other Co'])
+  vi.mocked(checkGvmCards).mockImplementation(async (endings) =>
+    endings.map((ending) => ({
+      ending,
+      number: ending,
+      state: 'free' as const,
+    })),
+  )
   vi.mocked(getStations).mockResolvedValue([
     { stationName: 'Rankin', csoCode: '30901' },
     { stationName: 'Springfield', csoCode: '30900' },
@@ -172,7 +181,9 @@ describe('FleetApplicationsPanel', () => {
     const confirm = within(dialog).getByRole('button', { name: 'Yes, approve' })
     expect((confirm as HTMLButtonElement).disabled).toBe(true)
     fillAddress(dialog)
-    expect((confirm as HTMLButtonElement).disabled).toBe(false)
+    await waitFor(() =>
+      expect((confirm as HTMLButtonElement).disabled).toBe(false),
+    )
 
     fireEvent.click(confirm)
     await waitFor(() =>
@@ -327,7 +338,9 @@ describe('FleetApplicationsPanel', () => {
     ])
     renderPanel()
     const steps = within(await screen.findByLabelText('Approval progress'))
-    expect(steps.getByText(/Sage Intacct customer created \(C00411\)/)).toBeTruthy()
+    expect(
+      steps.getByText(/Sage Intacct customer created \(C00411\)/),
+    ).toBeTruthy()
     expect(steps.getByText(/CStoreOffice customer created/)).toBeTruthy()
     expect(steps.getByText('Approval email')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
@@ -481,6 +494,109 @@ describe('FleetApplicationsPanel', () => {
     expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull()
   })
 
+  async function openApproval() {
+    vi.mocked(getFleetApplications).mockResolvedValue([app()])
+    vi.mocked(decideFleetApplication).mockResolvedValue(app())
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
+    const dialog = await screen.findByRole('dialog')
+    fillAddress(dialog)
+    await within(dialog).findByRole('option', { name: 'Rankin' })
+    fireEvent.change(within(dialog).getByLabelText('Station'), {
+      target: { value: 'Springfield' },
+    })
+    return dialog
+  }
+
+  it('can approve with no cards at all', async () => {
+    const dialog = await openApproval()
+    fireEvent.change(within(dialog).getByLabelText('GVM account'), {
+      target: { value: 'Example Haulage' },
+    })
+    const confirm = within(dialog).getByRole<HTMLButtonElement>('button', {
+      name: 'Yes, approve',
+    })
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Remove card 1' }),
+    )
+    expect(within(dialog).getByText(/No cards\./)).toBeTruthy()
+    await waitFor(() => expect(confirm.disabled).toBe(false))
+    fireEvent.click(confirm)
+    await waitFor(() =>
+      expect(decideFleetApplication).toHaveBeenCalledWith(
+        'a1',
+        'approve',
+        expect.objectContaining({
+          approval: expect.objectContaining({
+            cards: [],
+            gvmAccount: 'Example Haulage',
+            newGvmAccount: false,
+          }),
+        }),
+      ),
+    )
+    expect(checkGvmCards).not.toHaveBeenCalled()
+  })
+
+  it('creates a new GVM account from a typed name', async () => {
+    const dialog = await openApproval()
+    fireEvent.click(within(dialog).getByLabelText('Create a new account'))
+    const name = within(dialog).getByLabelText(
+      'New GVM account name',
+    )
+    expect(name.value).toBe('Example Haulage Ltd')
+    fireEvent.change(name, { target: { value: 'Brand New Haulage' } })
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Remove card 1' }),
+    )
+    const confirm = within(dialog).getByRole<HTMLButtonElement>('button', {
+      name: 'Yes, approve',
+    })
+    await waitFor(() => expect(confirm.disabled).toBe(false))
+    fireEvent.click(confirm)
+    await waitFor(() =>
+      expect(decideFleetApplication).toHaveBeenCalledWith(
+        'a1',
+        'approve',
+        expect.objectContaining({
+          approval: expect.objectContaining({
+            gvmAccount: 'Brand New Haulage',
+            newGvmAccount: true,
+          }),
+        }),
+      ),
+    )
+  })
+
+  it('names the account and blocks the form when a card belongs to another account', async () => {
+    vi.mocked(checkGvmCards).mockResolvedValue([
+      {
+        ending: '1901',
+        number: '7776890000001901',
+        state: 'other',
+        accountName: 'Other Trucking Ltd',
+      },
+    ])
+    const dialog = await openApproval()
+    fireEvent.change(within(dialog).getByLabelText('GVM account'), {
+      target: { value: 'Example Haulage' },
+    })
+    fireEvent.change(within(dialog).getByLabelText('Card 1 last digits'), {
+      target: { value: '1901' },
+    })
+    expect(
+      await within(dialog).findByText(
+        /assigned to another account: Other Trucking Ltd/,
+      ),
+    ).toBeTruthy()
+    const confirm = within(dialog).getByRole<HTMLButtonElement>('button', {
+      name: 'Yes, approve',
+    })
+    expect(confirm.disabled).toBe(true)
+    fireEvent.click(confirm)
+    expect(decideFleetApplication).not.toHaveBeenCalled()
+  })
+
   it('collects the card details, adding as many cards as needed', async () => {
     vi.mocked(getFleetApplications).mockResolvedValue([app()])
     vi.mocked(decideFleetApplication).mockResolvedValue(app())
@@ -505,7 +621,7 @@ describe('FleetApplicationsPanel', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add card' }))
     expect(confirm.disabled).toBe(true)
     type('Card 2 last digits', '12a345')
-    expect(confirm.disabled).toBe(false)
+    await waitFor(() => expect(confirm.disabled).toBe(false))
     fireEvent.click(confirm)
     await waitFor(() =>
       expect(decideFleetApplication).toHaveBeenCalledWith('a1', 'approve', {
@@ -517,6 +633,7 @@ describe('FleetApplicationsPanel', () => {
           csoCode: '30900',
           creditLimit: '5000',
           gvmAccount: 'Example Haulage',
+          newGvmAccount: false,
           cards: [
             { ending: '1901', driverName: '', vehicle: '', makeModel: '' },
             { ending: '12345', driverName: '', vehicle: '', makeModel: '' },

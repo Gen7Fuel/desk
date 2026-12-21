@@ -5,7 +5,8 @@ const { authenticate, requirePermission } = require('../../middleware/auth')
 
 const { getStatus } = require('./fleet-application.mailbox')
 const { decide } = require('./fleet-application.decision')
-const { listGvmAccounts, listStations } = require('./fleet-application.gvm')
+const { listGvmAccounts, listStations, checkGvmCards } = require('./fleet-application.gvm')
+const { fullCardNumber, sortCards } = require('./fleet-application.approval')
 const { refreshAll } = require('./fleet-application.pricebook')
 
 const PERM = 'hub.fleetApplications'
@@ -25,6 +26,23 @@ router.get('/fleet-applications/gvm-accounts', authenticate, requirePermission(P
     res.json({ accounts: await listGvmAccounts() })
   } catch (err) {
     console.error('[fleet-applications] could not list GVM accounts:', err.message)
+    res.status(502).json({ error: err.message })
+  }
+})
+
+// Where the typed card endings are in GVM, so the window can refuse a card that belongs to someone else.
+router.post('/fleet-applications/gvm-cards/check', authenticate, requirePermission(PERM, 'update'), async (req, res) => {
+  const endings = Array.isArray(req.body?.endings) ? req.body.endings : []
+  const numbers = endings.map(fullCardNumber)
+  if (!numbers.length || numbers.length > 50 || numbers.includes(null) || new Set(numbers).size !== numbers.length) {
+    return res.status(400).json({ error: 'Send the last 4 to 8 digits of each different card.' })
+  }
+  try {
+    const found = await checkGvmCards(numbers)
+    const cards = sortCards(found, String(req.body?.gvmAccount || ''), Boolean(req.body?.newGvmAccount))
+    res.json({ cards: cards.map((card, index) => ({ ending: String(endings[index]).trim(), ...card })) })
+  } catch (err) {
+    console.error('[fleet-applications] could not check cards:', err.message)
     res.status(502).json({ error: err.message })
   }
 })

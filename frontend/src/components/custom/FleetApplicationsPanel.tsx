@@ -13,6 +13,7 @@ import {
   PROVINCES,
   approvalChecklist,
   approvalState,
+  checkGvmCards,
   clearFleetApplication,
   decideFleetApplication,
   describeWelcomeEmail,
@@ -281,7 +282,7 @@ const cardEnding = (number: string) =>
 
 function initialCards(application: FleetApplication): Array<CardRow> {
   const saved = application.approval?.cards ?? []
-  if (!saved.length) return [emptyCard(0)]
+  if (!saved.length) return application.approval ? [] : [emptyCard(0)]
   return saved.map((c, key) => ({
     key,
     created: !!c.gvmCreatedAt,
@@ -309,10 +310,13 @@ function CardFields({
   cards,
   onChange,
   disabled,
+  problems,
 }: {
   cards: Array<CardRow>
   onChange: (cards: Array<CardRow>) => void
   disabled: boolean
+  // Messages about a typed card, by the digits typed.
+  problems: Record<string, string>
 }) {
   const set = (key: number, patch: Partial<CardRow>) =>
     onChange(cards.map((c) => (c.key === key ? { ...c, ...patch } : c)))
@@ -362,13 +366,24 @@ function CardFields({
             variant="ghost"
             size="sm"
             aria-label={`Remove card ${i + 1}`}
-            disabled={disabled || card.created || cards.length === 1}
+            disabled={disabled || card.created}
             onClick={() => onChange(cards.filter((c) => c.key !== card.key))}
           >
             Remove
           </Button>
+          {problems[card.ending.trim()] && !card.created && (
+            <p className="col-span-full text-sm text-destructive" role="alert">
+              {problems[card.ending.trim()]}
+            </p>
+          )}
         </div>
       ))}
+      {cards.length === 0 && (
+        <p className="text-sm text-muted-foreground">
+          No cards. The account is approved without any fleet cards, and the
+          email goes out without the welcome letter.
+        </p>
+      )}
       <Button
         type="button"
         variant="outline"
@@ -377,7 +392,9 @@ function CardFields({
         onClick={() =>
           onChange([
             ...cards,
-            emptyCard(Math.max(...cards.map((c) => c.key)) + 1),
+            emptyCard(
+              cards.length ? Math.max(...cards.map((c) => c.key)) + 1 : 0,
+            ),
           ])
         }
       >
@@ -417,7 +434,11 @@ function DecisionDialog({
     application.approval?.gvmAccount ?? '',
   )
   const [cards, setCards] = useState(() => initialCards(application))
-  const accountLocked = cards.some((c) => c.created)
+  const [newAccount, setNewAccount] = useState(
+    application.approval?.newGvmAccount ?? false,
+  )
+  const accountLocked =
+    cards.some((c) => c.created) || !!application.approval?.gvmAccountReadyAt
   const accounts = useQuery({
     queryKey: ['fleet-gvm-accounts'],
     queryFn: getGvmAccounts,
@@ -444,8 +465,47 @@ function DecisionDialog({
   const csoCode =
     stationList.find((s) => s.stationName === station)?.csoCode ?? ''
   const cardsMissing = cards.some((c) => c.ending.length < 4)
+
+  // Ask GVM where the typed cards are, once typing pauses. A card that belongs to another account
+  // blocks the form.
+  const toCheck = cards
+    .filter((c) => !c.created && /^\d{4,8}$/.test(c.ending.trim()))
+    .map((c) => c.ending.trim())
+  const checkKey = JSON.stringify([toCheck, gvmAccount, newAccount])
+  const [settledKey, setSettledKey] = useState(checkKey)
+  useEffect(() => {
+    const timer = setTimeout(() => setSettledKey(checkKey), 600)
+    return () => clearTimeout(timer)
+  }, [checkKey])
+  const checking = useQuery({
+    queryKey: ['fleet-card-check', settledKey],
+    queryFn: () => checkGvmCards(toCheck, gvmAccount.trim(), newAccount),
+    enabled: isApproval && !!gvmAccount.trim() && toCheck.length > 0,
+    retry: false,
+    staleTime: 0,
+  })
+  const checkWaiting =
+    toCheck.length > 0 &&
+    !!gvmAccount.trim() &&
+    (settledKey !== checkKey || checking.isFetching || !checking.data)
+  const problems: Record<string, string> = {}
+  if (settledKey === checkKey) {
+    for (const c of checking.data ?? []) {
+      if (c.state === 'other') {
+        problems[c.ending] =
+          `This card is assigned to another account: ${c.accountName || 'unknown account'}. Change the digits or remove it.`
+      }
+    }
+  }
+  const cardsBlocked =
+    Object.keys(problems).length > 0 || (toCheck.length > 0 && !!checking.error)
   const approvalMissing =
-    isApproval && (!csoCode || !gvmAccount || cardsMissing)
+    isApproval &&
+    (!csoCode ||
+      !gvmAccount.trim() ||
+      cardsMissing ||
+      cardsBlocked ||
+      checkWaiting)
 
   const run = useMutation({
     mutationFn: (linkExisting: boolean) =>
@@ -458,7 +518,8 @@ function DecisionDialog({
             station,
             csoCode,
             creditLimit,
-            gvmAccount,
+            gvmAccount: gvmAccount.trim(),
+            newGvmAccount: newAccount,
             cards: cards.map(({ ending, driverName, vehicle, makeModel }) => ({
               ending,
               driverName,
@@ -586,37 +647,83 @@ function DecisionDialog({
                 />
                 <div className="grid gap-1">
                   <Label htmlFor="fleet-gvm-account">GVM account</Label>
-                  <select
-                    id="fleet-gvm-account"
-                    className="h-9 rounded-md border bg-background px-3 text-sm"
-                    value={gvmAccount}
-                    disabled={
-                      run.isPending || accounts.isFetching || accountLocked
-                    }
-                    onChange={(e) => setGvmAccount(e.target.value)}
-                  >
-                    <option value="">
-                      {accounts.isFetching
-                        ? 'Loading from GVM…'
-                        : 'Select account…'}
-                    </option>
-                    {gvmAccount && !accountNames.includes(gvmAccount) && (
-                      <option value={gvmAccount}>{gvmAccount}</option>
-                    )}
-                    {accountNames.map((a) => (
-                      <option key={a} value={a}>
-                        {a}
+                  <div className="flex gap-3 text-xs">
+                    <label className="flex items-center gap-1">
+                      <input
+                        type="radio"
+                        name="fleet-gvm-mode"
+                        checked={!newAccount}
+                        disabled={run.isPending || accountLocked}
+                        onChange={() => {
+                          setNewAccount(false)
+                          setGvmAccount('')
+                        }}
+                      />
+                      Pick from the list
+                    </label>
+                    <label className="flex items-center gap-1">
+                      <input
+                        type="radio"
+                        name="fleet-gvm-mode"
+                        checked={newAccount}
+                        disabled={run.isPending || accountLocked}
+                        onChange={() => {
+                          setNewAccount(true)
+                          setGvmAccount(application.companyName)
+                        }}
+                      />
+                      Create a new account
+                    </label>
+                  </div>
+                  {newAccount ? (
+                    <Input
+                      id="fleet-gvm-account"
+                      aria-label="New GVM account name"
+                      value={gvmAccount}
+                      maxLength={100}
+                      disabled={run.isPending || accountLocked}
+                      onChange={(e) => setGvmAccount(e.target.value)}
+                    />
+                  ) : (
+                    <select
+                      id="fleet-gvm-account"
+                      className="h-9 rounded-md border bg-background px-3 text-sm"
+                      value={gvmAccount}
+                      disabled={
+                        run.isPending || accounts.isFetching || accountLocked
+                      }
+                      onChange={(e) => setGvmAccount(e.target.value)}
+                    >
+                      <option value="">
+                        {accounts.isFetching
+                          ? 'Loading from GVM…'
+                          : 'Select account…'}
                       </option>
-                    ))}
-                  </select>
+                      {gvmAccount && !accountNames.includes(gvmAccount) && (
+                        <option value={gvmAccount}>{gvmAccount}</option>
+                      )}
+                      {accountNames.map((a) => (
+                        <option key={a} value={a}>
+                          {a}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {newAccount && (
+                    <p className="text-xs text-muted-foreground">
+                      Created in GVM during the approval, with the Sage customer
+                      number as its code. If an account with this name already
+                      exists, it is used.
+                    </p>
+                  )}
                 </div>
               </div>
-              {accounts.error && (
+              {!newAccount && accounts.error && (
                 <p className="text-destructive" role="alert">
                   {accounts.error.message}
                 </p>
               )}
-              {!accounts.isFetching && (
+              {!newAccount && !accounts.isFetching && (
                 <button
                   type="button"
                   className="text-xs underline"
@@ -629,7 +736,18 @@ function DecisionDialog({
                 cards={cards}
                 onChange={setCards}
                 disabled={run.isPending}
+                problems={problems}
               />
+              {toCheck.length > 0 && checkWaiting && !cardsBlocked && (
+                <p className="text-xs text-muted-foreground">
+                  Checking the cards in GVM…
+                </p>
+              )}
+              {toCheck.length > 0 && checking.error && (
+                <p className="text-sm text-destructive" role="alert">
+                  Could not check the cards in GVM: {checking.error.message}
+                </p>
+              )}
             </div>
           )}
           {kind !== 'approve' && (

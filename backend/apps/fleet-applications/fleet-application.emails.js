@@ -54,16 +54,22 @@ function extended({ app }) {
 }
 
 function approved({ app }) {
+  const hasCards = Boolean(app.approval?.cards?.length)
   const email = letter(app, 'New Gen7 LP BAP Customer Account Information', [
-    'We are pleased to inform you that your account request with the station has been approved and activated for your immediate use. Please take the time to read and review the attached letter which fully details everything you would need to know on how to use your account and supplied fleet cards.',
+    hasCards
+      ? 'We are pleased to inform you that your account request with the station has been approved and activated for your immediate use. Please take the time to read and review the attached letter which fully details everything you would need to know on how to use your account and supplied fleet cards.'
+      : 'We are pleased to inform you that your account request with the station has been approved and activated for your immediate use.',
     'And remember, should you have any additional questions or concerns, please do not hesitate to contact me and I will make sure to respond as soon as possible. Thank you again for choosing Gen7 LP fuel stations and I hope you have a great day today.',
   ])
-  const welcome = buildLetter({ ...app.approval, customer: app.companyName || app.name })
-  email.attachments.push({
-    name: LETTER_NAME,
-    contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    contentBytes: welcome.toString('base64'),
-  })
+  // The letter is about the fleet cards, so with no cards there is nothing to attach.
+  if (hasCards) {
+    const welcome = buildLetter({ ...app.approval, customer: app.companyName || app.name })
+    email.attachments.push({
+      name: LETTER_NAME,
+      contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      contentBytes: welcome.toString('base64'),
+    })
+  }
   return email
 }
 

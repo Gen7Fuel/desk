@@ -45,6 +45,8 @@ export interface FleetApplication {
     csoCode?: string
     creditLimit: number | null
     gvmAccount: string
+    newGvmAccount?: boolean
+    gvmAccountReadyAt?: string | null
     cards: Array<{
       number: string
       driverName: string
@@ -157,12 +159,41 @@ export interface ApprovalInput {
   csoCode: string
   creditLimit: string
   gvmAccount: string
+  // True when the account is created in GVM by the approval.
+  newGvmAccount: boolean
   cards: Array<{
     ending: string
     driverName: string
     vehicle: string
     makeModel: string
   }>
+}
+
+export interface CardCheck {
+  ending: string
+  number: string
+  // free: not in GVM. ours: already on this account. other: belongs to another account.
+  state: 'free' | 'ours' | 'other'
+  accountName?: string
+}
+
+// Where the typed card endings are in GVM. Changes nothing.
+export async function checkGvmCards(
+  endings: Array<string>,
+  gvmAccount: string,
+  newGvmAccount: boolean,
+): Promise<Array<CardCheck>> {
+  const res = await apiFetch('/api/fleet-applications/gvm-cards/check', {
+    method: 'POST',
+    body: JSON.stringify({ endings, gvmAccount, newGvmAccount }),
+  })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(
+      (body as { error?: string }).error ?? 'Could not check the cards in GVM',
+    )
+  }
+  return (body as { cards: Array<CardCheck> }).cards
 }
 
 export interface Station {
@@ -234,7 +265,7 @@ export function approvalChecklist(
   >,
   now = Date.now(),
 ): Array<ProgressItem> | null {
-  if (!app.sageCustomerId && !app.approval?.cards.length) return null
+  if (!app.sageCustomerId && !app.approval?.station) return null
   const live = approvalState(app, now)
   const failed = app.approvalProgress?.state === 'failed' && !live
   const cards = app.approval?.cards ?? []
@@ -258,14 +289,31 @@ export function approvalChecklist(
         'CStoreOffice customer',
       ],
     },
-    {
-      key: 'gvm',
-      done: cards.length > 0 && cardsDone === cards.length,
-      text: [
-        `GVM cards created (${cardsDone} of ${cards.length})`,
-        `GVM cards (${cardsDone} of ${cards.length} created)`,
-      ],
-    },
+    ...(app.approval?.newGvmAccount
+      ? [
+          {
+            key: 'gvmAccount',
+            done: Boolean(app.approval.gvmAccountReadyAt),
+            text: [
+              `GVM account created (${app.approval.gvmAccount})`,
+              'GVM account',
+            ] as [string, string],
+          },
+        ]
+      : []),
+    // With no cards there is nothing to show for GVM cards.
+    ...(cards.length
+      ? [
+          {
+            key: 'gvm',
+            done: cardsDone === cards.length,
+            text: [
+              `GVM cards created (${cardsDone} of ${cards.length})`,
+              `GVM cards (${cardsDone} of ${cards.length} created)`,
+            ] as [string, string],
+          },
+        ]
+      : []),
     {
       key: 'email',
       done: emailSent,
