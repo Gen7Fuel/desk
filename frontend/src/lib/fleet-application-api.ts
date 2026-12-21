@@ -410,6 +410,50 @@ export async function decideFleetApplication(
   return body as FleetApplication
 }
 
+export class ApprovalEmailError extends Error {
+  code?: string
+  missing?: Array<{ number: string; accountName?: string }>
+  confirmed?: Array<string>
+}
+
+// Asks GVM which of the cards are on the account, then sends the approval email for the cards that are.
+export async function sendApprovalEmail(
+  id: string,
+  options: { sendPartial?: boolean } = {},
+): Promise<FleetApplication> {
+  const res = await apiFetch(`/api/fleet-applications/${id}/approval-email`, {
+    method: 'POST',
+    body: JSON.stringify({ sendPartial: options.sendPartial === true }),
+  })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    const failure = new ApprovalEmailError(
+      (body as { error?: string }).error ?? 'The email could not be sent.',
+    )
+    Object.assign(failure, {
+      code: (body as { code?: string }).code,
+      missing: (body as { missing?: ApprovalEmailError['missing'] }).missing,
+      confirmed: (body as { confirmed?: Array<string> }).confirmed,
+    })
+    throw failure
+  }
+  return body as FleetApplication
+}
+
+// True when the approval stopped after Sage and CStoreOffice, so the email can be sent after a GVM check.
+export function canSendApprovalEmail(
+  app: Pick<
+    FleetApplication,
+    'status' | 'sageCustomerId' | 'csoCreatedAt' | 'approval'
+  >,
+): boolean {
+  return (
+    (app.status === 'new' || app.status === 'extended') &&
+    Boolean(app.sageCustomerId && app.csoCreatedAt && app.approval?.gvmAccount) &&
+    (!app.approval?.newGvmAccount || Boolean(app.approval.gvmAccountReadyAt))
+  )
+}
+
 // What AR should know about the welcome email, or null when there is nothing to say.
 export function describeWelcomeEmail(
   app: Pick<FleetApplication, 'welcomeEmail'>,

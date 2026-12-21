@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type {
+  ApprovalEmailError,
   ApprovalInput,
   DecisionError,
   FleetApplication,
@@ -13,6 +14,7 @@ import {
   PROVINCES,
   approvalChecklist,
   approvalState,
+  canSendApprovalEmail,
   checkGvmCards,
   clearFleetApplication,
   decideFleetApplication,
@@ -23,6 +25,7 @@ import {
   getGvmAccounts,
   getMailboxStatus,
   getStations,
+  sendApprovalEmail,
   updateFleetApplication,
 } from '@/lib/fleet-application-api'
 import { can } from '@/lib/permissions'
@@ -852,6 +855,101 @@ function ProgressList({ application }: { application: FleetApplication }) {
   )
 }
 
+// For an approval that stopped part way: asks GVM about the cards, then sends the email for the ones that exist.
+function ApprovalEmailDialog({
+  application,
+  onClose,
+}: {
+  application: FleetApplication
+  onClose: () => void
+}) {
+  const queryClient = useQueryClient()
+  const send = useMutation<FleetApplication, ApprovalEmailError, boolean>({
+    mutationFn: (sendPartial) =>
+      sendApprovalEmail(application._id, { sendPartial }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['fleet-applications'] })
+      onClose()
+    },
+  })
+  const cards = application.approval?.cards ?? []
+  const problem = send.error
+  const missing = problem?.code === 'cards_missing' ? problem : null
+  const confirmed = missing?.confirmed ?? []
+
+  return (
+    <div className="space-y-4">
+      <DialogHeader>
+        <DialogTitle>Check GVM and send email</DialogTitle>
+      </DialogHeader>
+      <div className="space-y-2 text-sm">
+        <p>
+          Desk will look up {cards.length === 1 ? 'the card' : 'each card'} in
+          GVM, then send the approval email to{' '}
+          <strong>{application.email}</strong> from {MAILBOX_ADDRESS}.
+        </p>
+        <p>
+          The attached letter lists only cards that GVM shows on the account{' '}
+          <strong>{application.approval?.gvmAccount}</strong>.
+        </p>
+        {cards.length > 0 && (
+          <ul className="list-disc pl-5 text-xs text-muted-foreground">
+            {cards.map((c) => (
+              <li key={c.number}>{c.number}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {problem && (
+        <div className="space-y-1 text-sm text-destructive" role="alert">
+          <p>{problem.message}</p>
+          {missing?.missing && (
+            <ul className="list-disc pl-5 text-xs">
+              {missing.missing.map((m) => (
+                <li key={m.number}>
+                  {m.number}
+                  {m.accountName
+                    ? ` is on another account: ${m.accountName}`
+                    : ' is not in GVM'}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      <DialogFooter>
+        <DialogClose asChild>
+          <Button variant="ghost" size="sm">
+            Cancel
+          </Button>
+        </DialogClose>
+        {missing && confirmed.length > 0 ? (
+          <Button
+            size="sm"
+            disabled={send.isPending}
+            onClick={() => send.mutate(true)}
+          >
+            {send.isPending
+              ? 'Sending…'
+              : `Send for the ${confirmed.length} card${confirmed.length === 1 ? '' : 's'} that exist`}
+          </Button>
+        ) : (
+          !missing &&
+          problem?.code !== 'no_cards' && (
+            <Button
+              size="sm"
+              disabled={send.isPending}
+              onClick={() => send.mutate(false)}
+            >
+              {send.isPending ? 'Checking GVM…' : 'Check GVM and send email'}
+            </Button>
+          )
+        )}
+      </DialogFooter>
+    </div>
+  )
+}
+
 function ClearDialog({
   application,
   onClose,
@@ -938,6 +1036,7 @@ export function FleetApplicationsPanel() {
   } | null>(null)
 
   const [clearing, setClearing] = useState<FleetApplication | null>(null)
+  const [emailing, setEmailing] = useState<FleetApplication | null>(null)
 
   const counts = applications.reduce<Record<string, number>>(
     (acc, a) => ({
@@ -1094,6 +1193,18 @@ export function FleetApplicationsPanel() {
                           </Button>
                         </>
                       )}
+                    {canUpdate &&
+                      !approvalState(a)?.running &&
+                      approvalState(a) &&
+                      canSendApprovalEmail(a) && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setEmailing(a)}
+                        >
+                          Check GVM and send email
+                        </Button>
+                      )}
                     {canUpdate && !approvalState(a)?.running && (
                       <Button
                         variant="ghost"
@@ -1144,6 +1255,24 @@ export function FleetApplicationsPanel() {
               <ClearDialog
                 application={clearing}
                 onClose={() => setClearing(null)}
+              />
+            )}
+          </DialogContent>
+        </DialogPortal>
+      </Dialog>
+      <Dialog
+        open={!!emailing}
+        onOpenChange={(open) => {
+          if (!open) setEmailing(null)
+        }}
+      >
+        <DialogPortal>
+          <DialogOverlay className="fixed inset-0 z-50 bg-black/50" />
+          <DialogContent className="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg border bg-background p-6 shadow-lg">
+            {emailing && (
+              <ApprovalEmailDialog
+                application={emailing}
+                onClose={() => setEmailing(null)}
               />
             )}
           </DialogContent>

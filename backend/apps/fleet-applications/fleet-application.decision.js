@@ -131,11 +131,14 @@ async function decide(
       await step('Creating the GVM account')
       // The code is the number part of the Sage customer ID, like the CStoreOffice customer number.
       const code = String(customerId || app.sageCustomerId || '').replace(/\D/g, '')
+      let made
       try {
-        await ensureAccount({ name: approval.gvmAccount, code })
+        made = await ensureAccount({ name: approval.gvmAccount, code, numbered: true })
       } catch (err) {
         throw problem(502, `GVM account: ${err.message}`, { code: 'gvm_failed' })
       }
+      // GVM adds 2, 3 ... when the name is taken. The name it really used is the one the cards go under.
+      if (made?.name) approval.gvmAccount = made.name
       approval.gvmAccountReadyAt = now()
       await model.updateOne({ _id: id }, { approval })
     }
