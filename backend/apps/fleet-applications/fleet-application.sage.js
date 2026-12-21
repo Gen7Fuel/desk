@@ -51,7 +51,8 @@ function buildCustomerPayload(app) {
     term: { id: PAYMENT_TERM },
     customerRestriction: 'unrestricted',
     notes: buildNotes(app),
-    contacts: { default: buildContact(app), primary: buildContact(app) },
+    // Only "default" takes the contact details inline; "primary", "shipTo" and "billTo" are references to existing contacts.
+    contacts: { default: buildContact(app) },
   }
   if (typeof app.firstNations === 'boolean') payload['nsp::FN'] = app.firstNations
   return payload

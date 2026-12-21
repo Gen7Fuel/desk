@@ -62,7 +62,7 @@ describe('buildCustomerPayload', () => {
       email1: 'jane@example.test',
       phone1: '555-0100',
     })
-    expect(p.contacts.primary).toEqual(p.contacts.default)
+    expect(p.contacts).not.toHaveProperty('primary')
   })
 
   it('keeps the band number, vehicles and station in the notes', () => {
