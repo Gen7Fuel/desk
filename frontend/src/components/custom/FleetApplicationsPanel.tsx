@@ -296,6 +296,11 @@ function initialCards(application: FleetApplication): Array<CardRow> {
   }))
 }
 
+// Shows digits in groups of four counted from the right: 12345 -> "1 2345".
+function groupFromRight(digits: string): string {
+  return digits.replace(/\B(?=(\d{4})+$)/g, ' ')
+}
+
 function Field({
   id,
   label,
@@ -335,11 +340,13 @@ function CardFields({
             id={`card-${card.key}-ending`}
             label={`Card ${i + 1} last digits`}
             inputMode="numeric"
-            maxLength={8}
-            value={card.ending}
+            maxLength={9}
+            value={groupFromRight(card.ending)}
             disabled={disabled || card.created}
             onChange={(e) =>
-              set(card.key, { ending: e.target.value.replace(/\D/g, '') })
+              set(card.key, {
+                ending: e.target.value.replace(/\D/g, '').slice(0, 8),
+              })
             }
           />
           <Field

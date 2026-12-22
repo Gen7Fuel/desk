@@ -624,6 +624,15 @@ describe('FleetApplicationsPanel', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add card' }))
     expect(confirm.disabled).toBe(true)
     type('Card 2 last digits', '12a345')
+    // Shown in groups of four from the right; the value sent stays plain digits.
+    const second = () =>
+      within(dialog).getByLabelText<HTMLInputElement>('Card 2 last digits')
+    expect(second().value).toBe('1 2345')
+    type('Card 2 last digits', '1234567')
+    expect(second().value).toBe('123 4567')
+    type('Card 2 last digits', '12345678')
+    expect(second().value).toBe('1234 5678')
+    type('Card 2 last digits', '12a345')
     await waitFor(() => expect(confirm.disabled).toBe(false))
     fireEvent.click(confirm)
     await waitFor(() =>
