@@ -395,6 +395,8 @@ function RouteComponent() {
   const queryClient = useQueryClient()
   const navigate = useNavigate({ from: '/hub/fleet-cards' })
   const { account: accountFilter, site: siteFilter } = Route.useSearch()
+  const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
   const [editCard, setEditCard] = useState<FleetCard | null>(null)
   const [gvmStatusCardId, setGvmStatusCardId] = useState<string | null>(null)
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(null)
@@ -459,9 +461,19 @@ function RouteComponent() {
     }
   }
 
-  const filteredCards = cards
-    .filter((c) => !accountFilter || c.customerName === accountFilter)
-    .filter((c) => !siteFilter || c.site === siteFilter)
+  const searchTerm = search.trim().toLowerCase()
+  const cardNumberTerm = searchTerm.replace(/[\s-]/g, '')
+  const hasFilters = accountFilter || siteFilter || statusFilter || searchTerm
+  const filteredCards = cards.filter(
+    (card) =>
+      (!accountFilter || card.customerName === accountFilter) &&
+      (!siteFilter || card.site === siteFilter) &&
+      (!statusFilter || card.status === statusFilter) &&
+      (!searchTerm ||
+        card.customerName.toLowerCase().includes(searchTerm) ||
+        (cardNumberTerm &&
+          card.fleetCardNumber.replace(/[\s-]/g, '').includes(cardNumberTerm))),
+  )
 
   const updateMutation = useMutation({
     mutationFn: ({
@@ -486,7 +498,7 @@ function RouteComponent() {
           <h1 className="text-lg font-semibold">Fleet Cards</h1>
           <p className="text-sm text-muted-foreground">
             {filteredCards.length}
-            {accountFilter || siteFilter ? ` of ${cards.length}` : ''} card
+            {hasFilters ? ` of ${cards.length}` : ''} card
             {cards.length !== 1 ? 's' : ''}
             {accountFilter && (
               <>
@@ -546,6 +558,36 @@ function RouteComponent() {
         )}
       </div>
 
+      <div className="mb-4 flex flex-wrap items-end gap-3">
+        <div className="grid w-full max-w-sm gap-2">
+          <Label htmlFor="fleet-card-search">
+            Search by card number or account
+          </Label>
+          <Input
+            id="fleet-card-search"
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </div>
+        <div className="grid gap-2">
+          <Label htmlFor="fleet-card-status-filter">Status</Label>
+          <select
+            id="fleet-card-status-filter"
+            className="h-9 min-w-36 rounded-md border border-input bg-background px-3 text-sm"
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.target.value)}
+          >
+            <option value="">All statuses</option>
+            {FLEET_CARD_STATUSES.map((status) => (
+              <option key={status} value={status}>
+                {status[0].toUpperCase() + status.slice(1)}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
       {isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
       {error && (
         <p className="text-sm text-destructive">Failed to load fleet cards.</p>
@@ -575,7 +617,7 @@ function RouteComponent() {
                 >
                   {cards.length === 0
                     ? 'No fleet cards found.'
-                    : 'No cards for this account.'}
+                    : 'No fleet cards match these filters.'}
                 </TableCell>
               </TableRow>
             )}
