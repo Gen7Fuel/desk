@@ -26,7 +26,7 @@ export const Route = createFileRoute('/_appbar/_sidebar/hub/po-card-check-log')(
     beforeLoad: () => {
       if (
         typeof window !== 'undefined' &&
-        !can('hub.fleetCardCompliance', 'read')
+        !can('fleet.poCardCheckLog', 'read')
       ) {
         throw redirect({ to: '/' })
       }

@@ -1,5 +1,5 @@
 const mongoose = require('mongoose')
-const { buildDefaultPermissions } = require('../../lib/permissions')
+const { buildDefaultPermissions, normalizeFleetPermissions } = require('../../lib/permissions')
 
 const RoleSchema = new mongoose.Schema({
   name: { type: String, required: true, unique: true, trim: true },
@@ -13,7 +13,7 @@ const RoleSchema = new mongoose.Schema({
  */
 RoleSchema.pre('validate', function () {
   const defaults = buildDefaultPermissions(false)
-  const merged = deepFill(defaults, this.permissions || {})
+  const merged = deepFill(defaults, normalizeFleetPermissions(this.permissions) || {})
   this.permissions = merged
 })
 

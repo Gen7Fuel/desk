@@ -29,6 +29,27 @@ describe('GET /users', () => {
     expect(res.status).toBe(200)
     expect(res.body).toHaveLength(1)
   })
+
+  it('returns legacy user overrides in the new tree without filling missing actions', async () => {
+    const user = new User({
+      email: 'fleet@gen7fuel.com',
+      role: 'Viewer',
+      permissionOverrides: { hub: { fleetCardCompliance: { read: false }, fleetCards: { update: true } } },
+    })
+    vi.spyOn(User, 'find').mockReturnValue({ sort: vi.fn().mockResolvedValue([user]) })
+    const res = await request(makeApp()).get('/users').set('Authorization', AUTH)
+    expect(res.status).toBe(200)
+    const expectedFleet = {
+      fleetCardCompliance: { read: false },
+      poCardCheckLog: { read: false },
+      fleetCards: { update: true },
+    }
+    expect(res.body[0].permissionOverrides.fleet).toEqual(expectedFleet)
+    expect(res.body[0].permissionOverrides.hub?.fleetCards).toBeUndefined()
+
+    await user.validate()
+    expect(user.permissionOverrides.fleet).toEqual(expectedFleet)
+  })
 })
 
 describe('GET /users/:id', () => {

@@ -38,7 +38,7 @@ import {
 export const Route = createFileRoute('/_appbar/_sidebar/hub/fleet-customers')({
   component: RouteComponent,
   beforeLoad: () => {
-    if (typeof window !== 'undefined' && !can('hub.fleetCustomers', 'read')) {
+    if (typeof window !== 'undefined' && !can('fleet.fleetCustomers', 'read')) {
       throw redirect({ to: '/' })
     }
   },
@@ -316,7 +316,7 @@ function RouteComponent() {
             {customers.length} customer{customers.length !== 1 ? 's' : ''}
           </p>
         </div>
-        {can('hub.fleetCustomers', 'create') && (
+        {can('fleet.fleetCustomers', 'create') && (
           <Button size="sm" onClick={() => setCreateOpen(true)}>
             <Plus className="h-4 w-4" />
             Add Customer
@@ -375,7 +375,7 @@ function RouteComponent() {
                 </TableCell>
                 <TableCell>
                   <div className="flex items-center gap-1">
-                    {can('hub.fleetCustomers', 'update') && (
+                    {can('fleet.fleetCustomers', 'update') && (
                       <>
                         <Button
                           variant="ghost"

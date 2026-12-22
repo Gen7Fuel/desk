@@ -1,5 +1,51 @@
 const manifest = require('./manifest.json')
 
+const legacyFleetModules = {
+  fleetCards: 'fleetCards',
+  fleetCustomers: 'fleetCustomers',
+  fleetApplications: 'fleetApplications',
+  arCustomers: 'arCustomers',
+  fleetCardCompliance: 'fleetCardCompliance',
+  poCardCheckLog: 'fleetCardCompliance',
+}
+
+function isPermissionNode(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** Move legacy Fleet grants and denials without filling missing override actions. */
+function normalizeFleetPermissions(permissions) {
+  const legacyHub = permissions?.hub
+  if (!isPermissionNode(legacyHub)) return permissions
+  const legacyModules = Object.entries(legacyFleetModules).filter(([, legacy]) =>
+    Object.hasOwn(legacyHub, legacy),
+  )
+  if (legacyModules.length === 0) return permissions
+
+  const hub = { ...legacyHub }
+  const fleet = { ...permissions.fleet }
+  for (const [module, legacy] of legacyModules) {
+    const legacyModule = legacyHub[legacy]
+    const previous = module === 'poCardCheckLog'
+      ? (typeof legacyModule?.read === 'boolean' ? { read: legacyModule.read } : undefined)
+      : legacyModule
+    if (!Object.hasOwn(fleet, module)) {
+      if (previous !== undefined) fleet[module] = previous
+    } else if (isPermissionNode(previous) && isPermissionNode(fleet[module])) {
+      fleet[module] = { ...previous, ...fleet[module] }
+    }
+    delete hub[legacy]
+  }
+  // An explicitly malformed canonical node keeps its deny behavior.
+  return {
+    ...permissions,
+    hub,
+    fleet: Object.hasOwn(permissions, 'fleet') && !isPermissionNode(permissions.fleet)
+      ? permissions.fleet
+      : fleet,
+  }
+}
+
 /**
  * Build a default permission object from the manifest with all actions set to `value`.
  * @param {boolean} value – true for full access, false for no access
@@ -47,9 +93,7 @@ function deepMerge(target, source) {
 }
 
 function resolvePermissions(rolePerms, overrides = {}) {
-  console.log('[resolvePermissions] rolePerms fuelInvoicing:', JSON.stringify(rolePerms?.fuelInvoicing))
-  console.log('[resolvePermissions] overrides keys:', Object.keys(overrides))
-  return deepMerge(JSON.parse(JSON.stringify(rolePerms)), overrides)
+  return deepMerge(normalizeFleetPermissions(rolePerms), normalizeFleetPermissions(overrides))
 }
 
 /**
@@ -92,7 +136,7 @@ function validateAgainstManifest(perms) {
  */
 function checkPermission(perms, path, action) {
   const parts = path.split('.')
-  let node = perms
+  let node = parts[0] === 'fleet' ? normalizeFleetPermissions(perms) : perms
   for (const p of parts) {
     if (!node || typeof node !== 'object') return false
     node = node[p]
@@ -106,4 +150,5 @@ module.exports = {
   resolvePermissions,
   validateAgainstManifest,
   checkPermission,
+  normalizeFleetPermissions,
 }

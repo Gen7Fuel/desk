@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { getTokenPayload } from '../lib/permissions'
+import { checkPermission, getTokenPayload } from '../lib/permissions'
 import type { PermissionPayload } from '../lib/permissions'
 
 /**
@@ -29,17 +29,8 @@ export function usePermissions() {
   }, [refresh])
 
   const can = useCallback(
-    (modulePath: string, action: string): boolean => {
-      if (!payload?.permissions) return false
-      const parts = modulePath.split('.')
-      let node: unknown = payload.permissions
-      for (const p of parts) {
-        if (!node || typeof node !== 'object') return false
-        node = (node as Record<string, unknown>)[p]
-      }
-      if (!node || typeof node !== 'object') return false
-      return (node as Record<string, boolean>)[action] === true
-    },
+    (modulePath: string, action: string) =>
+      checkPermission(payload?.permissions, modulePath, action),
     [payload],
   )
 

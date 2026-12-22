@@ -29,6 +29,25 @@ describe('GET /roles', () => {
     expect(res.status).toBe(200)
     expect(res.body).toHaveLength(1)
   })
+
+  it('returns saved legacy grants in the Fleet group', async () => {
+    const role = new Role({
+      name: 'Fleet viewer',
+      permissions: { hub: { fleetCardCompliance: { read: true } } },
+    })
+    vi.spyOn(Role, 'find').mockReturnValue({ sort: vi.fn().mockResolvedValue([role]) })
+    const res = await request(makeApp()).get('/roles').set('Authorization', AUTH)
+    expect(res.status).toBe(200)
+    expect(res.body[0].permissions.fleet).toEqual({
+      fleetCardCompliance: { read: true },
+      poCardCheckLog: { read: true },
+    })
+    expect(res.body[0].permissions.hub?.fleetCardCompliance).toBeUndefined()
+
+    await role.validate()
+    expect(role.permissions.fleet.fleetCardCompliance.read).toBe(true)
+    expect(role.permissions.fleet.fleetCards.read).toBe(false)
+  })
 })
 
 describe('GET /roles/manifest', () => {
@@ -36,6 +55,11 @@ describe('GET /roles/manifest', () => {
     const res = await request(makeApp()).get('/roles/manifest').set('Authorization', AUTH)
     expect(res.status).toBe(200)
     expect(res.body).toHaveProperty('modules')
+    expect(Object.keys(res.body.modules.fleet.submodules)).toEqual([
+      'fleetCards', 'fleetCustomers', 'fleetApplications', 'arCustomers',
+      'fleetCardCompliance', 'poCardCheckLog',
+    ])
+    expect(res.body.modules.hub.submodules).not.toHaveProperty('fleetCards')
   })
 })
 

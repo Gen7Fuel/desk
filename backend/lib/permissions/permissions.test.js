@@ -2,9 +2,70 @@ const {
   buildDefaultPermissions,
   resolvePermissions,
   checkPermission,
+  normalizeFleetPermissions,
   validateAgainstManifest,
 } = require('./index')
 const manifest = require('./manifest.json')
+
+describe('Fleet permissions', () => {
+  it('moves all five legacy nodes, preserving unrelated Hub access and copying compliance to the PO log', () => {
+    const original = {
+      hub: {
+        read: false,
+        shifts: { read: true },
+        fleetCards: { read: true, delete: false },
+        fleetCustomers: { update: true },
+        fleetApplications: { read: true },
+        arCustomers: { create: true },
+        fleetCardCompliance: { read: true },
+      },
+    }
+    const normalized = normalizeFleetPermissions(original)
+
+    expect(normalized).toEqual({
+      hub: { read: false, shifts: { read: true } },
+      fleet: {
+        fleetCards: { read: true, delete: false },
+        fleetCustomers: { update: true },
+        fleetApplications: { read: true },
+        arCustomers: { create: true },
+        fleetCardCompliance: { read: true },
+        poCardCheckLog: { read: true },
+      },
+    })
+    expect(original.hub.fleetCardCompliance).toEqual({ read: true })
+    expect(normalizeFleetPermissions(normalized)).toBe(normalized)
+    expect(validateAgainstManifest(normalized)).toEqual([])
+  })
+
+  it('resolves role grants and sparse user overrides before applying defaults', () => {
+    const role = {
+      hub: { fleetCards: { read: true, update: true }, fleetCardCompliance: { read: true } },
+    }
+    const override = {
+      hub: { fleetCards: { update: false }, fleetCardCompliance: { read: false } },
+      fleet: { poCardCheckLog: { read: true } },
+    }
+    const effective = resolvePermissions(
+      buildDefaultPermissions(false),
+      resolvePermissions(role, override),
+    )
+
+    expect(effective.fleet.fleetCards).toMatchObject({ read: true, update: false })
+    expect(effective.fleet.fleetCardCompliance.read).toBe(false)
+    expect(effective.fleet.poCardCheckLog.read).toBe(true)
+  })
+
+  it('allows old signed grants without reviving a canonical denial in a mixed snapshot', () => {
+    const legacy = { hub: { fleetCardCompliance: { read: true } } }
+    expect(checkPermission(legacy, 'fleet.fleetCardCompliance', 'read')).toBe(true)
+    expect(checkPermission(legacy, 'fleet.poCardCheckLog', 'read')).toBe(true)
+    expect(checkPermission(legacy, 'fleet.fleetCards', 'read')).toBe(false)
+    const mixed = { ...legacy, fleet: { poCardCheckLog: { read: false } } }
+    expect(checkPermission(mixed, 'fleet.fleetCardCompliance', 'read')).toBe(true)
+    expect(checkPermission(mixed, 'fleet.poCardCheckLog', 'read')).toBe(false)
+  })
+})
 
 // ── buildDefaultPermissions ────────────────────────────────────────────────
 

@@ -57,7 +57,7 @@ export const Route = createFileRoute('/_appbar/_sidebar/hub/fleet-cards')({
     site: typeof search.site === 'string' ? search.site : undefined,
   }),
   beforeLoad: () => {
-    if (typeof window !== 'undefined' && !can('hub.fleetCards', 'read')) {
+    if (typeof window !== 'undefined' && !can('fleet.fleetCards', 'read')) {
       throw redirect({ to: '/' })
     }
   },
@@ -534,9 +534,9 @@ function RouteComponent() {
             )}
           </p>
         </div>
-        {can('hub.fleetCards', 'create') && (
+        {can('fleet.fleetCards', 'create') && (
           <div className="flex items-center gap-2">
-            {can('hub.fleetCards', 'update') && (
+            {can('fleet.fleetCards', 'update') && (
               <GvmSyncButton onFinished={invalidate} />
             )}
             <input
@@ -678,7 +678,7 @@ function RouteComponent() {
                 </TableCell>
                 <TableCell>
                   <div className="flex items-center gap-1">
-                    {can('hub.fleetCards', 'update') && (
+                    {can('fleet.fleetCards', 'update') && (
                       <>
                         <Button
                           variant="outline"

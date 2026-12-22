@@ -1017,7 +1017,7 @@ function ClearDialog({
 }
 
 export function FleetApplicationsPanel() {
-  const canUpdate = can('hub.fleetApplications', 'update')
+  const canUpdate = can('fleet.fleetApplications', 'update')
   const [filter, setFilter] = useState<FleetApplicationStatus | 'all'>('new')
   const [selected, setSelected] = useState<FleetApplication | null>(null)
 

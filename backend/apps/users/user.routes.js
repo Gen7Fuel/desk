@@ -1,14 +1,19 @@
 const express = require('express')
 const router = express.Router()
 const User = require('./user.model')
-const { validateAgainstManifest } = require('../../lib/permissions')
+const { validateAgainstManifest, normalizeFleetPermissions } = require('../../lib/permissions')
 const { authenticate, requirePermission } = require('../../middleware/auth')
+
+function serializeUser(user) {
+  const record = typeof user.toObject === 'function' ? user.toObject() : user
+  return { ...record, permissionOverrides: normalizeFleetPermissions(record.permissionOverrides) }
+}
 
 // GET /users
 router.get('/', authenticate, requirePermission('settings.users', 'read'), async (_req, res) => {
   try {
     const users = await User.find().sort({ email: 1 })
-    return res.json(users)
+    return res.json(users.map(serializeUser))
   } catch (err) {
     console.error('[users] list error:', err)
     return res.status(500).json({ message: 'Failed to list users.' })
@@ -20,7 +25,7 @@ router.get('/:id', authenticate, requirePermission('settings.users', 'read'), as
   try {
     const user = await User.findById(req.params.id)
     if (!user) return res.status(404).json({ message: 'User not found.' })
-    return res.json(user)
+    return res.json(serializeUser(user))
   } catch (err) {
     console.error('[users] get error:', err)
     return res.status(500).json({ message: 'Failed to get user.' })
@@ -30,7 +35,8 @@ router.get('/:id', authenticate, requirePermission('settings.users', 'read'), as
 // POST /users — create a user (admin pre-provisioning)
 router.post('/', authenticate, requirePermission('settings.users', 'create'), async (req, res) => {
   try {
-    const { email, role, permissionOverrides } = req.body
+    const { email, role } = req.body
+    const permissionOverrides = normalizeFleetPermissions(req.body.permissionOverrides)
     if (!email) return res.status(400).json({ message: 'Email is required.' })
 
     if (permissionOverrides) {
@@ -41,7 +47,7 @@ router.post('/', authenticate, requirePermission('settings.users', 'create'), as
     }
 
     const user = await User.create({ email, role, permissionOverrides })
-    return res.status(201).json(user)
+    return res.status(201).json(serializeUser(user))
   } catch (err) {
     if (err.code === 11000) {
       return res.status(409).json({ message: 'A user with this email already exists.' })
@@ -54,7 +60,8 @@ router.post('/', authenticate, requirePermission('settings.users', 'create'), as
 // PUT /users/:id — update role and/or overrides
 router.put('/:id', authenticate, requirePermission('settings.users', 'update'), async (req, res) => {
   try {
-    const { role, permissionOverrides } = req.body
+    const { role } = req.body
+    const permissionOverrides = normalizeFleetPermissions(req.body.permissionOverrides)
 
     if (permissionOverrides) {
       const invalid = validateAgainstManifest(permissionOverrides)
@@ -73,7 +80,7 @@ router.put('/:id', authenticate, requirePermission('settings.users', 'update'), 
     }
 
     await user.save()
-    return res.json(user)
+    return res.json(serializeUser(user))
   } catch (err) {
     console.error('[users] update error:', err)
     return res.status(500).json({ message: 'Failed to update user.' })

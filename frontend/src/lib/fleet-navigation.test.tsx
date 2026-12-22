@@ -39,11 +39,15 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function renderDesk(pathname: string, grants: Array<string>) {
+function renderDesk(
+  pathname: string,
+  grants: Array<string>,
+  fleet?: Record<string, { read: boolean } | boolean>,
+) {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   const hub = Object.fromEntries(grants.map((grant) => [grant, { read: true }]))
   const payload = btoa(
-    JSON.stringify({ permissions: { hub: { read: true, ...hub } } }),
+    JSON.stringify({ permissions: { hub: { read: true, ...hub }, fleet } }),
   )
   localStorage.setItem('token', `test.${payload}.test`)
 
@@ -115,5 +119,26 @@ describe('Fleet navigation', () => {
     renderDesk('/hub/cdn', ['cdn'])
     await screen.findByRole('link', { name: 'CDN Panel' })
     expect(screen.queryByRole('link', { name: 'Fleet' })).toBeNull()
+  })
+
+  it('shows the PO log independently and honors a canonical compliance denial', async () => {
+    renderDesk(
+      '/hub/po-card-check-log',
+      ['fleetCards', 'fleetCardCompliance'],
+      {
+        fleetCards: false,
+        fleetCardCompliance: { read: false },
+        poCardCheckLog: { read: true },
+      },
+    )
+    const pane = await screen.findByRole('complementary')
+    expect(
+      screen.getByRole('link', { name: 'Fleet' }).getAttribute('href'),
+    ).toBe('/hub/po-card-check-log')
+    expect(
+      within(pane)
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual(['PO Card Check Log'])
   })
 })
