@@ -152,7 +152,7 @@ function RouteComponent() {
     .map((r) => ({ customerName: r.customerName, withoutCard: r.withoutCard }))
 
   return (
-    <div className="flex h-full flex-col gap-6 overflow-auto p-6">
+    <div className="flex min-h-full flex-col gap-6 p-6">
       <div>
         <h2 className="text-2xl font-semibold">Fleet Card Compliance</h2>
         <p className="text-sm text-muted-foreground">
