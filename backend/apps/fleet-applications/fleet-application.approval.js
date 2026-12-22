@@ -31,15 +31,13 @@ function buildApproval(input, previous = {}) {
   const creditLimit = rawLimit === '' ? null : Number(rawLimit)
   if (creditLimit !== null && !(creditLimit > 0 && creditLimit < 100000000)) throw invalid('The credit limit must be a number, or left empty.')
 
-  const gvmAccount = text(input?.gvmAccount, 200)
+  // Once a new account exists its real name (GVM may have numbered it) is kept, whatever the form says.
+  const gvmAccount = previous?.gvmAccountReadyAt ? text(previous.gvmAccount, 200) : text(input?.gvmAccount, 200)
   if (!gvmAccount) throw invalid('Choose the GVM account, or type a name for a new one.')
   // A new account is created in GVM during the approval. Once it exists it stays as it is.
   const newGvmAccount = Boolean(previous?.gvmAccountReadyAt ? previous.newGvmAccount : input?.newGvmAccount)
   if (newGvmAccount && gvmAccount.length > 100) throw invalid('The GVM account name is too long.')
   const gvmAccountReadyAt = previous?.gvmAccountReadyAt || null
-  if (gvmAccountReadyAt && previous.gvmAccount !== gvmAccount) {
-    throw invalid(`The GVM account "${previous.gvmAccount}" was already created, so the account cannot be changed.`)
-  }
 
   // No cards is allowed: the account is set up and no cards are made.
   const typed = Array.isArray(input?.cards) ? input.cards : []

@@ -41,8 +41,10 @@ async function checkGvmCards(cardNumbers, deps) {
 }
 
 // Makes sure an account with this name exists in GVM. Safe to repeat.
-async function ensureGvmAccount({ name, code }, deps) {
-  return call('/accounts', { method: 'POST', body: JSON.stringify({ name, code }) }, deps)
+// With numbered, it always makes a NEW account ("Name 2", "Name 3" ... when the name is taken)
+// and answers { created, name } with the name it really used.
+async function ensureGvmAccount({ name, code, numbered = false }, deps) {
+  return call('/accounts', { method: 'POST', body: JSON.stringify({ name, code, ...(numbered && { numbered: true }) }) }, deps)
 }
 
 // The sites Hub knows, with their CStoreOffice codes.

@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FleetApplicationsPanel } from './FleetApplicationsPanel'
 import type { FleetApplication } from '@/lib/fleet-application-api'
 import {
+  ApprovalEmailError,
   DecisionError,
   checkGvmCards,
   clearFleetApplication,
@@ -21,6 +22,7 @@ import {
   getGvmAccounts,
   getMailboxStatus,
   getStations,
+  sendApprovalEmail,
   updateFleetApplication,
 } from '@/lib/fleet-application-api'
 import { can } from '@/lib/permissions'
@@ -35,6 +37,7 @@ vi.mock('@/lib/fleet-application-api', async (importOriginal) => ({
   clearFleetApplication: vi.fn(),
   decideFleetApplication: vi.fn(),
   getMailboxStatus: vi.fn(),
+  sendApprovalEmail: vi.fn(),
   updateFleetApplication: vi.fn(),
 }))
 
@@ -694,6 +697,75 @@ describe('FleetApplicationsPanel', () => {
       within(dialog).getByLabelText<HTMLInputElement>('Card 1 last digits')
     expect(first.value).toBe('1901')
     expect(first.disabled).toBe(true)
+  })
+
+  describe('check GVM and send email', () => {
+    const stopped = () =>
+      app({
+        sageCustomerId: 'C00411',
+        csoCreatedAt: '2026-12-18T15:00:00.000Z',
+        approval: {
+          station: 'Springfield',
+          creditLimit: null,
+          gvmAccount: 'Example Haulage 2',
+          newGvmAccount: true,
+          gvmAccountReadyAt: '2026-12-18T15:00:00.000Z',
+          cards: [
+            { number: '7776890000009002', driverName: 'D1', vehicle: '', makeModel: '', gvmCreatedAt: null },
+            { number: '7776890000009003', driverName: 'D2', vehicle: '', makeModel: '', gvmCreatedAt: null },
+          ],
+        },
+        approvalProgress: { state: 'failed', step: '', error: 'Card 7776890000009002: GVM: refused', updatedAt: '2026-12-18T15:00:00.000Z' },
+      })
+
+    it('is offered only for a stopped approval whose Sage and CStoreOffice steps are done', async () => {
+      vi.mocked(getFleetApplications).mockResolvedValue([app()])
+      renderPanel()
+      await screen.findByText('Example Haulage Ltd')
+      expect(screen.queryByRole('button', { name: 'Check GVM and send email' })).toBeNull()
+    })
+
+    it('asks first, then sends after the check', async () => {
+      vi.mocked(getFleetApplications).mockResolvedValue([stopped()])
+      vi.mocked(sendApprovalEmail).mockResolvedValue(stopped())
+      renderPanel()
+      fireEvent.click(await screen.findByRole('button', { name: 'Check GVM and send email' }))
+      const dialog = await screen.findByRole('dialog')
+      expect(within(dialog).getByText(/Example Haulage 2/)).toBeTruthy()
+      expect(sendApprovalEmail).not.toHaveBeenCalled()
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Check GVM and send email' }))
+      await waitFor(() => expect(sendApprovalEmail).toHaveBeenCalledWith('a1', { sendPartial: false }))
+    })
+
+    it('lists the missing cards and offers to send for the ones that exist', async () => {
+      vi.mocked(getFleetApplications).mockResolvedValue([stopped()])
+      const failure = Object.assign(new ApprovalEmailError('1 of 2 cards are not on the GVM account'), {
+        code: 'cards_missing',
+        missing: [{ number: '7776890000009003', accountName: 'Other Co' }],
+        confirmed: ['7776890000009002'],
+      })
+      vi.mocked(sendApprovalEmail).mockRejectedValueOnce(failure).mockResolvedValueOnce(stopped())
+      renderPanel()
+      fireEvent.click(await screen.findByRole('button', { name: 'Check GVM and send email' }))
+      const dialog = await screen.findByRole('dialog')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Check GVM and send email' }))
+      expect(await within(dialog).findByText(/is on another account: Other Co/)).toBeTruthy()
+      fireEvent.click(within(dialog).getByRole('button', { name: /Send for the 1 card that exist/ }))
+      await waitFor(() => expect(sendApprovalEmail).toHaveBeenLastCalledWith('a1', { sendPartial: true }))
+    })
+
+    it('offers no send when no card exists', async () => {
+      vi.mocked(getFleetApplications).mockResolvedValue([stopped()])
+      vi.mocked(sendApprovalEmail).mockRejectedValue(
+        Object.assign(new ApprovalEmailError('None of the cards are on the GVM account yet'), { code: 'no_cards', missing: [], confirmed: [] }),
+      )
+      renderPanel()
+      fireEvent.click(await screen.findByRole('button', { name: 'Check GVM and send email' }))
+      const dialog = await screen.findByRole('dialog')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Check GVM and send email' }))
+      expect(await within(dialog).findByText(/None of the cards are on the GVM account yet/)).toBeTruthy()
+      expect(within(dialog).queryByRole('button', { name: /Send|Check GVM/ })).toBeNull()
+    })
   })
 
   it('shows an empty message', async () => {

@@ -361,8 +361,15 @@ describe('decide: approve and GVM cards', () => {
     it('creates a new GVM account after the CStoreOffice customer, with the Sage number as its code, once', async () => {
       const d = deps()
       await call('approve', d, { approval: { ...APPROVAL, cards: [], newGvmAccount: true, gvmAccount: 'Brand New Haulage' } })
-      expect(d.ensureAccount).toHaveBeenCalledExactlyOnceWith({ name: 'Brand New Haulage', code: '00411' })
+      expect(d.ensureAccount).toHaveBeenCalledExactlyOnceWith({ name: 'Brand New Haulage', code: '00411', numbered: true })
       expect(d.createCso.mock.invocationCallOrder[0]).toBeLessThan(d.ensureAccount.mock.invocationCallOrder[0])
+    })
+
+    it('uses the name GVM really created (numbered) for the account and the cards', async () => {
+      const d = deps({ deps: { ensureAccount: vi.fn().mockResolvedValue({ ok: true, created: true, name: 'Brand New Haulage 2' }) } })
+      await call('approve', d, { approval: { ...APPROVAL, newGvmAccount: true, gvmAccount: 'Brand New Haulage' } })
+      expect(d.ensureCard).toHaveBeenCalledWith(expect.objectContaining({ accountName: 'Brand New Haulage 2' }))
+      expect(d.model.updateOne).toHaveBeenCalledWith({ _id: 'a1' }, { approval: expect.objectContaining({ gvmAccount: 'Brand New Haulage 2' }) })
     })
 
     it('does not create the account when an existing one was picked', async () => {

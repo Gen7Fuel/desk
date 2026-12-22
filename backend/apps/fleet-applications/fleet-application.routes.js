@@ -5,6 +5,7 @@ const { authenticate, requirePermission } = require('../../middleware/auth')
 
 const { getStatus } = require('./fleet-application.mailbox')
 const { decide } = require('./fleet-application.decision')
+const { sendApprovalEmailAfterCheck } = require('./fleet-application.manual-email')
 const { listGvmAccounts, listStations, checkGvmCards } = require('./fleet-application.gvm')
 const { fullCardNumber, sortCards } = require('./fleet-application.approval')
 const { refreshAll } = require('./fleet-application.pricebook')
@@ -99,6 +100,22 @@ router.post('/fleet-applications/:id/decision', authenticate, requirePermission(
     const { status, message, code, existing, sageCustomerId } = err
     if (status >= 500) console.error('[fleet-applications] decision problem:', message)
     res.status(status).json({ error: message, ...(code && { code }), ...(existing && { existing }), ...(sageCustomerId && { sageCustomerId }) })
+  }
+})
+
+// Checks the cards in GVM, then sends the approval email for the cards that are there.
+router.post('/fleet-applications/:id/approval-email', authenticate, requirePermission(PERM, 'update'), async (req, res) => {
+  try {
+    const application = await sendApprovalEmailAfterCheck({ id: req.params.id, sendPartial: req.body?.sendPartial === true, reviewer: req.user?.email || '' })
+    res.json(application)
+  } catch (err) {
+    if (!err.status) {
+      console.error('[fleet-applications] approval email failed:', err)
+      return res.status(500).json({ error: 'The email could not be sent.' })
+    }
+    if (err.status >= 500) console.error('[fleet-applications] approval email problem:', err.message)
+    const { status, message, code, missing, confirmed } = err
+    res.status(status).json({ error: message, ...(code && { code }), ...(missing && { missing }), ...(confirmed && { confirmed }) })
   }
 })
 
