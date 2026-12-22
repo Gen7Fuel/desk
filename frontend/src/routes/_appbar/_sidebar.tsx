@@ -1,6 +1,7 @@
 import { Outlet, createFileRoute, useLocation } from '@tanstack/react-router'
-import { can } from '@/lib/permissions'
 import { SidebarNavLinks } from '@/components/sidebar'
+import { usePermissions } from '@/hooks/usePermissions'
+import { fleetLinks, isFleetPath } from '@/lib/fleet-navigation'
 
 const sidebarLinks: Record<
   string,
@@ -41,36 +42,6 @@ const sidebarLinks: Record<
       label: 'Cash Rec',
       path: '/hub/cash-rec',
       permission: 'hub.cashRec',
-    },
-    {
-      label: 'Fleet Cards',
-      path: '/hub/fleet-cards',
-      permission: 'hub.fleetCards',
-    },
-    {
-      label: 'Fleet Customers',
-      path: '/hub/fleet-customers',
-      permission: 'hub.fleetCustomers',
-    },
-    {
-      label: 'Fleet Applications',
-      path: '/hub/fleet-applications',
-      permission: 'hub.fleetApplications',
-    },
-    {
-      label: 'AR Customers',
-      path: '/hub/ar-customers',
-      permission: 'hub.arCustomers',
-    },
-    {
-      label: 'Fleet Card Compliance',
-      path: '/hub/fleet-card-compliance',
-      permission: 'hub.fleetCardCompliance',
-    },
-    {
-      label: 'PO Card Check Log',
-      path: '/hub/po-card-check-log',
-      permission: 'hub.fleetCardCompliance',
     },
     {
       label: 'A/R Paid Report',
@@ -138,10 +109,12 @@ export const Route = createFileRoute('/_appbar/_sidebar')({
 
 function RouteComponent() {
   const location = useLocation()
+  const { can } = usePermissions()
   const section = location.pathname.split('/')[1] ?? ''
-  const links = (sidebarLinks[section] ?? []).filter((l) =>
-    can(l.permission, 'read'),
-  )
+  const sectionLinks = isFleetPath(location.pathname)
+    ? fleetLinks
+    : (sidebarLinks[section] ?? [])
+  const links = sectionLinks.filter(({ permission }) => can(permission, 'read'))
 
   return (
     <div className="flex h-full">
