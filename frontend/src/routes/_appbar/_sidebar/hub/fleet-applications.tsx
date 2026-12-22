@@ -8,7 +8,7 @@ export const Route = createFileRoute('/_appbar/_sidebar/hub/fleet-applications')
     beforeLoad: () => {
       if (
         typeof window !== 'undefined' &&
-        !can('hub.fleetApplications', 'read')
+        !can('fleet.fleetApplications', 'read')
       ) {
         throw redirect({ to: '/' })
       }

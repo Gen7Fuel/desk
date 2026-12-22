@@ -61,15 +61,48 @@ export function getExternalToken(): string | null {
  * @param action – "create" | "read" | "update" | "delete"
  */
 export function can(modulePath: string, action: string): boolean {
-  const payload = getTokenPayload()
-  if (!payload?.permissions) return false
+  return checkPermission(getTokenPayload()?.permissions, modulePath, action)
+}
 
-  const parts = modulePath.split('.')
-  let node: unknown = payload.permissions
-  for (const p of parts) {
-    if (!node || typeof node !== 'object') return false
-    node = (node as Record<string, unknown>)[p]
+const legacyFleetPaths: Record<string, string> = {
+  'fleet.fleetCards': 'hub.fleetCards',
+  'fleet.fleetCustomers': 'hub.fleetCustomers',
+  'fleet.fleetApplications': 'hub.fleetApplications',
+  'fleet.arCustomers': 'hub.arCustomers',
+  'fleet.fleetCardCompliance': 'hub.fleetCardCompliance',
+  'fleet.poCardCheckLog': 'hub.fleetCardCompliance',
+}
+
+function permissionValue(
+  permissions: unknown,
+  modulePath: string,
+  action: string,
+) {
+  let node = permissions
+  for (const part of [...modulePath.split('.'), action]) {
+    if (node === undefined) return undefined
+    if (node === null || typeof node !== 'object' || Array.isArray(node)) {
+      return false
+    }
+    node = (node as Record<string, unknown>)[part]
   }
-  if (!node || typeof node !== 'object') return false
-  return (node as Record<string, boolean>)[action] === true
+  return node
+}
+
+export function checkPermission(
+  permissions: PermissionPayload['permissions'] | undefined,
+  modulePath: string,
+  action: string,
+): boolean {
+  const value = permissionValue(permissions, modulePath, action)
+  if (value !== undefined) return value === true
+
+  const legacyPath = legacyFleetPaths[modulePath]
+  if (
+    !legacyPath ||
+    (modulePath === 'fleet.poCardCheckLog' && action !== 'read')
+  ) {
+    return false
+  }
+  return permissionValue(permissions, legacyPath, action) === true
 }

@@ -1,4 +1,5 @@
 const mongoose = require('mongoose')
+const { normalizeFleetPermissions } = require('../../lib/permissions')
 
 const SsoIdentitySchema = new mongoose.Schema({
   issuer: { type: String, required: true, maxlength: 512 },
@@ -18,6 +19,11 @@ UserSchema.index({ 'ssoIdentity.issuer': 1, 'ssoIdentity.subject': 1 }, {
     'ssoIdentity.issuer': { $type: 'string' },
     'ssoIdentity.subject': { $type: 'string' },
   },
+})
+
+UserSchema.pre('validate', function () {
+  const normalized = normalizeFleetPermissions(this.permissionOverrides)
+  if (normalized !== this.permissionOverrides) this.permissionOverrides = normalized
 })
 
 module.exports = mongoose.model('User', UserSchema)

@@ -25,6 +25,19 @@ describe('GET /api/fleet-cards', () => {
     expect(res.status).toBe(200)
     expect(res.body).toHaveLength(1)
   })
+
+  it('honors the read grant in an old session but denies a write without its own grant', async () => {
+    const legacyAuth = authHeader({ permissions: { hub: { fleetCards: { read: true } } } })
+    const app = makeApp()
+    vi.spyOn(FleetCard, 'find').mockReturnValue({ sort: vi.fn().mockResolvedValue([]) })
+    const create = vi.spyOn(FleetCard, 'create')
+
+    const list = await request(app).get('/api/fleet-cards').set('Authorization', legacyAuth)
+    expect(list.status).toBe(200)
+    const write = await request(app).post('/api/fleet-cards').set('Authorization', legacyAuth).send(VALID_BODY)
+    expect(write.status).toBe(403)
+    expect(create).not.toHaveBeenCalled()
+  })
 })
 
 describe('GET /api/fleet-cards/:id', () => {

@@ -11,6 +11,7 @@ import type { User } from '@/lib/users-api'
 import type { Role } from '@/lib/roles-api'
 import { cn } from '@/lib/utils'
 import { can } from '@/lib/permissions'
+import { fleetLinks } from '@/lib/fleet-navigation'
 import { Sidebar, SidebarHeader, SidebarItem } from '@/components/sidebar'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -618,7 +619,9 @@ function SubTree({
           {Object.entries(def.submodules).map(([key, subDef]) => (
             <div key={key}>
               <div className="mb-0.5 text-xs font-medium text-foreground/70">
-                {key}
+                {fleetLinks.find(
+                  (link) => link.permission === [...path, key].join('.'),
+                )?.label ?? key}
               </div>
               <SubTree
                 path={[...path, key]}

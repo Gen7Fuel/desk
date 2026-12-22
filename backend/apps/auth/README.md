@@ -18,6 +18,20 @@ Desk uses authorization code with S256 PKCE and verifies the RS256 ID token. The
 
 An SSO session expires at the earlier of eight hours or the Hub API credential expiry. Desk signs a permission snapshot at sign-in. A role or identity-link change takes effect at the next sign-in or when the issued session expires. Desk logout clears the Desk browser session. TheHub sign-in can still be reused while the Hub browser session is active.
 
+## Move existing Fleet permissions
+
+Desk reads existing Fleet grants and overrides from the old Hub group and shows them under Fleet in Settings. The former Fleet Card Compliance read permission applies to both Fleet Card Compliance and PO Card Check Log unless an administrator has set either of the new permissions explicitly. Existing Desk tokens continue to work through their normal expiry.
+
+To update the stored role and user records, an authorized operator can run the migration from the backend runtime with the target Desk database configured through `MONGO_URI`. First deploy the compatible Desk backend and frontend to all instances and confirm a restorable database backup. Older Desk releases expect the Hub permission keys, so restoring the backup or retaining a Fleet-compatible release is required when rolling back after the stored keys have moved.
+
+```sh
+node scripts/migrate-fleet-permissions.js
+node scripts/migrate-fleet-permissions.js --apply
+node scripts/migrate-fleet-permissions.js
+```
+
+The first command previews the role and user counts. Apply the migration after reviewing them, then confirm that both pending counts are zero. Records edited concurrently are skipped and reported as conflicts. Rerun the migration to process them.
+
 ## Give someone access
 
 Add them under Settings → Users with the email of their TheHub account, and give them a role. Their first sign-in links the two accounts by email. Later sign-ins match on the Hub account ID, so changing the email in Desk does not move the link.

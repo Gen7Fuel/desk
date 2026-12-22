@@ -3,7 +3,7 @@ const router = express.Router()
 const FleetCard = require('./fleet-card.model')
 const { authenticate, requirePermission } = require('../../middleware/auth')
 
-const PERM = 'hub.fleetCards'
+const PERM = 'fleet.fleetCards'
 
 router.get('/fleet-cards', authenticate, requirePermission(PERM, 'read'), async (req, res) => {
   const cards = await FleetCard.find().sort({ accountName: 1, driverName: 1 })

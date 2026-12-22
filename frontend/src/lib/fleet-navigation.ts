@@ -2,32 +2,32 @@ export const fleetLinks = [
   {
     label: 'Fleet Cards',
     path: '/hub/fleet-cards',
-    permission: 'hub.fleetCards',
+    permission: 'fleet.fleetCards',
   },
   {
     label: 'Fleet Customers',
     path: '/hub/fleet-customers',
-    permission: 'hub.fleetCustomers',
+    permission: 'fleet.fleetCustomers',
   },
   {
     label: 'Fleet Applications',
     path: '/hub/fleet-applications',
-    permission: 'hub.fleetApplications',
+    permission: 'fleet.fleetApplications',
   },
   {
     label: 'AR Customers',
     path: '/hub/ar-customers',
-    permission: 'hub.arCustomers',
+    permission: 'fleet.arCustomers',
   },
   {
     label: 'Fleet Card Compliance',
     path: '/hub/fleet-card-compliance',
-    permission: 'hub.fleetCardCompliance',
+    permission: 'fleet.fleetCardCompliance',
   },
   {
     label: 'PO Card Check Log',
     path: '/hub/po-card-check-log',
-    permission: 'hub.fleetCardCompliance',
+    permission: 'fleet.poCardCheckLog',
   },
 ] as const
 

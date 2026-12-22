@@ -10,7 +10,7 @@ const { listGvmAccounts, listStations, checkGvmCards } = require('./fleet-applic
 const { fullCardNumber, sortCards } = require('./fleet-application.approval')
 const { refreshAll } = require('./fleet-application.pricebook')
 
-const PERM = 'hub.fleetApplications'
+const PERM = 'fleet.fleetApplications'
 
 router.get('/fleet-applications', authenticate, requirePermission(PERM, 'read'), async (req, res) => {
   const applications = await FleetApplication.find({ clearedAt: null }).sort({ receivedAt: -1 })

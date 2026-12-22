@@ -60,14 +60,19 @@
         "receivables":     { "actions": ["read", "update", "delete"] },
         "cashManagement":  { "actions": ["read"] },
         "cashRec":         { "actions": ["read", "update"] },
+        "arPaidReport":    { "actions": ["read"] },
+        "shifts":          { "actions": ["read", "update"] },
+        "intacct":         { "actions": ["read", "update"] }
+      }
+    },
+    "fleet": {
+      "submodules": {
         "fleetCards":      { "actions": ["create", "read", "update", "delete"] },
         "fleetCustomers":  { "actions": ["create", "read", "update"] },
         "fleetApplications": { "actions": ["read", "update"] },
         "arCustomers":     { "actions": ["create", "read", "update", "delete"] },
         "fleetCardCompliance": { "actions": ["read"] },
-        "arPaidReport":    { "actions": ["read"] },
-        "shifts":          { "actions": ["read", "update"] },
-        "intacct":         { "actions": ["read", "update"] }
+        "poCardCheckLog":   { "actions": ["read"] }
       }
     },
     "issues": {

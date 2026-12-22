@@ -38,7 +38,7 @@ import { Textarea } from '@/components/ui/textarea'
 export const Route = createFileRoute('/_appbar/_sidebar/hub/ar-customers')({
   component: RouteComponent,
   beforeLoad: () => {
-    if (typeof window !== 'undefined' && !can('hub.arCustomers', 'read')) {
+    if (typeof window !== 'undefined' && !can('fleet.arCustomers', 'read')) {
       throw redirect({ to: '/' })
     }
   },
@@ -446,7 +446,7 @@ function RouteComponent() {
                 </TableCell>
                 <TableCell>
                   <div className="flex items-center gap-1">
-                    {can('hub.arCustomers', 'update') && (
+                    {can('fleet.arCustomers', 'update') && (
                       <Button
                         variant="ghost"
                         size="sm"
@@ -455,7 +455,7 @@ function RouteComponent() {
                         <Pencil className="h-4 w-4" />
                       </Button>
                     )}
-                    {can('hub.arCustomers', 'delete') && (
+                    {can('fleet.arCustomers', 'delete') && (
                       <Button
                         variant="ghost"
                         size="sm"

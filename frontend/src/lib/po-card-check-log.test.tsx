@@ -77,7 +77,7 @@ describe('PO card check log', () => {
     vi.mocked(can).mockReturnValue(false)
     const beforeLoad = Route.options.beforeLoad as () => unknown
     expect(() => beforeLoad()).toThrow('Desk access denied')
-    expect(can).toHaveBeenCalledWith('hub.fleetCardCompliance', 'read')
+    expect(can).toHaveBeenCalledWith('fleet.poCardCheckLog', 'read')
   })
 
   it('loads a masked card, Hub account, customer and email status', async () => {

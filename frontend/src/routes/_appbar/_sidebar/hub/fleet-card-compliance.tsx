@@ -35,7 +35,7 @@ export const Route = createFileRoute(
 )({
   component: RouteComponent,
   beforeLoad: () => {
-    if (typeof window !== 'undefined' && !can('hub.fleetCardCompliance', 'read')) {
+    if (typeof window !== 'undefined' && !can('fleet.fleetCardCompliance', 'read')) {
       throw redirect({ to: '/' })
     }
   },
