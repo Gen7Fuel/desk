@@ -78,7 +78,18 @@ function createIntegration({ client, sage, repository, sourceKey, entityId: requ
   const load = id => bookworks.loadInvoice(id, client)
   const mappingFilter = invoice => ({ ...scope(), vendorCode: invoice.vendorCode.trim().toUpperCase() })
   const entryFilter = id => ({ ...scope(), invoiceId: id })
-  function publicEntry(entry) { return entry ? { status: entry.status, billKey: entry.billKey || null, entityId } : null }
+  // billState is where the bill is in Intacct now: draft, posted, paid ... or 'deleted' (Intacct has no such bill)
+  // or 'unknown' (Intacct could not be asked). Only a created entry has one.
+  function publicEntry(entry, billState) {
+    return entry ? { status: entry.status, billKey: entry.billKey || null, entityId, ...(billState && { billState }) } : null
+  }
+  async function currentBillState(entry) {
+    if (entry?.status !== 'created' || !entry.billKey) return undefined
+    try {
+      const found = await api().getBillState(entry.billKey)
+      return found.exists ? found.state : 'deleted'
+    } catch { return 'unknown' }
+  }
   async function preview(id, cogsType, sageClient = api()) {
     const invoice = await load(id)
     if (invoice.posted !== true) throw error('Only posted Bookworks invoices can be sent to Intacct.')
@@ -96,7 +107,7 @@ function createIntegration({ client, sage, repository, sourceKey, entityId: requ
         invoice.vendorCode ? db().getMapping(mappingFilter(invoice)) : null,
         db().getEntry(entryFilter(id)),
       ])
-      return { ...target, mapping: mapping ? { vendorId: mapping.vendorId, vendorName: mapping.vendorName } : null, entry: publicEntry(entry) }
+      return { ...target, mapping: mapping ? { vendorId: mapping.vendorId, vendorName: mapping.vendorName } : null, entry: publicEntry(entry, await currentBillState(entry)) }
     },
     async vendors(q) {
       if (typeof q !== 'string' || q.trim().length < 2 || q.trim().length > 100) throw error('Enter at least two characters of the Intacct vendor name.')
@@ -120,8 +131,19 @@ function createIntegration({ client, sage, repository, sourceKey, entityId: requ
       const claim = await db().claimEntry(filter, { invoiceNumber: expected.invoiceNumber, vendorId: expected.vendor.id,
         cogsType: expected.cogsType, previewHash: expected.hash, createdBy: actor })
       if (!claim.claimed) {
-        if (claim.entry?.status === 'created' && claim.entry.billKey) return { billKey: claim.entry.billKey, alreadyCreated: true, entityId, state: 'draft' }
-        throw error('A creation attempt is in progress or its result is uncertain. Check Intacct before retrying.', 409)
+        const earlier = claim.entry
+        if (earlier?.status !== 'created' || !earlier.billKey) {
+          throw error('A creation attempt is in progress or its result is uncertain. Check Intacct before retrying.', 409)
+        }
+        // Ask Intacct about the draft made earlier. Only a clear "no such bill" lets a new one be made.
+        let found
+        try { found = await sageClient.getBillState(earlier.billKey) } catch {
+          throw error('Could not confirm the earlier draft in Intacct, so nothing was created. Try again in a moment.', 502)
+        }
+        if (found.exists) return { billKey: earlier.billKey, alreadyCreated: true, entityId, state: found.state }
+        const retake = await db().reclaimEntry(filter, earlier.billKey, { invoiceNumber: expected.invoiceNumber, vendorId: expected.vendor.id,
+          cogsType: expected.cogsType, previewHash: expected.hash, createdBy: actor })
+        if (!retake) throw error('A creation attempt is in progress or its result is uncertain. Check Intacct before retrying.', 409)
       }
       let sent = false, billKey
       try {

@@ -25,7 +25,11 @@ function createHandler(state = {}) {
         }
         if (body.object === 'accounts-payable/bill') {
           const number = body.filters.find(filter => filter.$eq?.billNumber)?.$eq.billNumber
-          const rows = state.bills.filter(bill => bill.entityId === entityId && bill.billNumber === number)
+          const key = body.filters.find(filter => filter.$eq?.key)?.$eq.key
+          if (key !== undefined && state.mode === 'lookup-error') return send(500, {})
+          const rows = key !== undefined
+            ? state.bills.filter(bill => bill.entityId === entityId && bill.key === key)
+            : state.bills.filter(bill => bill.entityId === entityId && bill.billNumber === number)
           return send(200, { 'ia::result': rows, 'ia::meta': { totalCount: rows.length } })
         }
         return send(501, {})

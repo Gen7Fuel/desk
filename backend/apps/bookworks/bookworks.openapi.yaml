@@ -71,7 +71,7 @@ paths:
       operationId: getBookworksIntacctContext
       summary: Read the selected entity and its saved mapping and creation status
       responses:
-        '200': { description: 'Entity ID, company label, nullable mapping (vendorId, vendorName), nullable entry (status, billKey, entityId)' }
+        '200': { description: 'Entity ID, company label, nullable mapping (vendorId, vendorName), nullable entry (status, billKey, entityId, and for a created draft billState: the bill state read from Intacct such as draft, posted or paid, deleted when Intacct no longer has the bill, or unknown when Intacct could not be asked)' }
         '400': { description: Invalid invoice ID or entity }
         '401': { description: Invalid Desk authentication }
         '403': { description: Missing read permission }

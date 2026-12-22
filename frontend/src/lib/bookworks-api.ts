@@ -60,8 +60,12 @@ export type BookworksContext = {
     status: 'creating' | 'created' | 'failed' | 'uncertain'
     billKey: string | null
     entityId: BookworksEntityId
+    // Where the bill is in Intacct now (read live): draft, posted, paid ...,
+    // 'deleted' when Intacct no longer has it, 'unknown' when Intacct could not be asked.
+    billState?: string
   } | null
 }
+
 export type BookworksPreview = {
   invoiceId: number
   invoiceNumber: string
@@ -131,7 +135,7 @@ export const bookworksIntacct = {
       billKey: string
       alreadyCreated: boolean
       entityId: BookworksEntityId
-      state: 'draft'
+      state: string
     }>('/invoices/' + id + '/intacct-draft', entityId, {
       method: 'POST',
       body: JSON.stringify({ cogsType, previewHash }),

@@ -15,6 +15,7 @@ import type {
   IntacctVendor,
 } from '@/lib/bookworks-api'
 import { bookworksIntacct } from '@/lib/bookworks-api'
+import { billStateLabel } from '@/lib/bookworks-bill-state'
 import { inspectBookworksPdf } from '@/lib/bookworks-pdf'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -106,9 +107,16 @@ export function BookworksDraft({
   const savedVendor = context?.mapping
   const matchingVendor = !savedVendor || editingVendor
   const mappingChanged = Boolean(vendorId && vendorId !== savedVendor?.vendorId)
+  // A draft that was deleted in Intacct no longer blocks: it can be created again.
+  const deletedEntry =
+    context?.entry?.status === 'created' && context.entry.billState === 'deleted'
+      ? context.entry
+      : null
+  const draftDeleted = deletedEntry !== null
   const blockedEntry =
     context?.entry &&
-    ['creating', 'uncertain', 'created'].includes(context.entry.status)
+    ['creating', 'uncertain', 'created'].includes(context.entry.status) &&
+    !draftDeleted
   const canPreview =
     matchesEntity &&
     !busy &&
@@ -121,7 +129,7 @@ export function BookworksDraft({
     invoice.posted === true
 
   const draftStep: BookworksDraftStep =
-    context?.entry?.status === 'created'
+    context?.entry?.status === 'created' && !draftDeleted
       ? 'complete'
       : blockedEntry || preview
         ? 'create'
@@ -271,7 +279,9 @@ export function BookworksDraft({
       }
       if (mounted.current) {
         setNotice(
-          `Draft ${result.billKey} ${result.alreadyCreated ? 'already exists' : 'created'} in ${result.entityId}. It has not been posted.`,
+          result.alreadyCreated && result.state !== 'draft'
+            ? `Bill ${result.billKey} already exists in ${result.entityId}. Status: ${billStateLabel(result.state)}.`
+            : `Draft ${result.billKey} ${result.alreadyCreated ? 'already exists' : 'created'} in ${result.entityId}. It has not been posted.`,
         )
         setContext((current) =>
           current
@@ -281,6 +291,7 @@ export function BookworksDraft({
                   status: 'created',
                   billKey: result.billKey,
                   entityId: result.entityId,
+                  billState: result.state,
                 },
               }
             : current,
@@ -310,14 +321,22 @@ export function BookworksDraft({
           <p className="mt-1">Only posted Bookworks invoices can be sent to Intacct.</p>
         </div>
       )}
-      {context?.entry?.status === 'created' && (
+      {deletedEntry && (
+        <div role="status" className="rounded-xl border border-amber-400/30 bg-amber-400/10 p-4 text-sm text-amber-100">
+          <p className="font-semibold">Draft deleted in Intacct</p>
+          <p className="mt-1">
+            Draft {deletedEntry.billKey} no longer exists in {deletedEntry.entityId}. You can preview and create the draft again.
+          </p>
+        </div>
+      )}
+      {context?.entry?.status === 'created' && !draftDeleted && (
         <div role="status" className="flex items-start gap-3 rounded-2xl border border-emerald-400/30 bg-emerald-400/10 p-5 text-emerald-100">
           <BadgeCheck className="mt-0.5 size-6 shrink-0 text-emerald-300" aria-hidden="true" />
           <div>
             <h2 className="font-semibold">{notice || 'Draft already exists'}</h2>
             <p className="mt-1 text-sm text-emerald-200/85">
               Intacct draft reference: {context.entry.billKey}
-              <span className="ml-2">·</span> {context.entityId} · Unposted
+              <span className="ml-2">·</span> {context.entityId} · {billStateLabel(context.entry.billState)}
             </p>
           </div>
         </div>
