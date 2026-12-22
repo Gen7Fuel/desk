@@ -67,6 +67,15 @@ function createSageClient({ baseUrl = BASE, clientId, clientSecret, username = '
       const { rows } = await query('accounts-payable/bill', ['key', 'billNumber', 'state'], [{ $eq: { 'vendor.id': vendorId } }, { $eq: { billNumber } }], 2)
       return rows[0] || null
     },
+    // Where one bill is in Intacct now. { exists: false } only when Intacct answered and has no such bill;
+    // any failure throws, so "could not ask" is never mistaken for "deleted".
+    async getBillState(key) {
+      const wanted = String(key)
+      const { rows } = await query('accounts-payable/bill', ['key', 'state'], [{ $eq: { key: wanted } }], 2)
+      if (rows.length === 0) return { exists: false }
+      if (rows.length !== 1 || String(rows[0].key) !== wanted) throw error('Intacct returned an unexpected bill lookup response.')
+      return { exists: true, state: String(rows[0].state || 'unknown') }
+    },
     async createBill(payload) {
       const auth = await token()
       const data = await send('objects/accounts-payable/bill', payload, auth)

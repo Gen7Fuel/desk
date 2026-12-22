@@ -12,6 +12,8 @@ const entrySchema = new Schema({
   invoiceNumber: String, vendorId: String, cogsType: String, previewHash: String,
   status: { type: String, enum: ['creating', 'created', 'failed', 'uncertain'], required: true },
   billKey: String, createdBy: String,
+  // Draft bills that were deleted in Intacct and replaced by a new draft.
+  previousBillKeys: [String],
 }, { timestamps: true })
 entrySchema.index({ sourceKey: 1, entityId: 1, invoiceId: 1 }, { unique: true })
 
@@ -32,5 +34,12 @@ const repository = {
     }
   },
   updateEntry: (filter, data) => IntacctEntry.updateOne(filter, { $set: data }),
+  // Takes over an entry whose draft was deleted in Intacct. Only succeeds while the entry still holds that
+  // bill key, so two people cannot both take it over.
+  reclaimEntry: (filter, oldBillKey, data) => IntacctEntry.findOneAndUpdate(
+    { ...filter, status: 'created', billKey: oldBillKey },
+    { $set: { ...data, status: 'creating' }, $unset: { billKey: 1 }, $push: { previousBillKeys: oldBillKey } },
+    { new: true },
+  ).lean(),
 }
 module.exports = { VendorMapping, IntacctEntry, repository }

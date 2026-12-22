@@ -58,6 +58,15 @@ beforeEach(async () => {
       const key = entryKey(filter)
       entries.set(key, { ...entries.get(key), ...data })
     }),
+    reclaimEntry: vi.fn(async (filter, oldBillKey, data) => {
+      const key = entryKey(filter)
+      const entry = entries.get(key)
+      if (entry?.status !== 'created' || entry.billKey !== oldBillKey) return null
+      const { billKey, ...rest } = entry
+      const taken = { ...rest, ...data, status: 'creating', previousBillKeys: [...(entry.previousBillKeys || []), oldBillKey] }
+      entries.set(key, taken)
+      return taken
+    }),
   }
   app = express().use(express.json()).use('/api/bookworks', createRouter(client, options => {
     const { entityId } = resolveIntacctEntity(options.entityId)
@@ -236,6 +245,68 @@ it('does not create a second bill on repeated submission', async () => {
   expect((await create(p.body.hash)).status).toBe(200)
   const second = await create(p.body.hash)
   expect(second.body.alreadyCreated).toBe(true)
+  expect(sageState.bills).toHaveLength(1)
+})
+
+const contextBillState = async () => (await call('get', '/invoices/501/intacct-context')).body.entry.billState
+async function createFirstDraft() {
+  const p = await preview()
+  const made = await create(p.body.hash)
+  expect(made.status).toBe(200)
+  return made.body.billKey
+}
+
+it('shows where the created bill is in Intacct: draft, then posted', async () => {
+  await createFirstDraft()
+  expect(await contextBillState()).toBe('draft')
+  sageState.bills[0].state = 'posted'
+  expect(await contextBillState()).toBe('posted')
+})
+
+it('does not create a second bill once the draft has been posted', async () => {
+  const key = await createFirstDraft()
+  sageState.bills[0].state = 'posted'
+  const p = await preview()
+  const again = await create(p.body.hash)
+  expect(again.status).toBe(200)
+  expect(again.body).toMatchObject({ billKey: key, alreadyCreated: true, state: 'posted' })
+  expect(sageState.bills).toHaveLength(1)
+  expect(repository.reclaimEntry).not.toHaveBeenCalled()
+})
+
+it('reports a bill deleted in Intacct as deleted and lets the draft be created again', async () => {
+  const oldKey = await createFirstDraft()
+  sageState.bills.length = 0
+  expect(await contextBillState()).toBe('deleted')
+  const p = await preview()
+  const again = await create(p.body.hash)
+  expect(again.status).toBe(200)
+  expect(again.body).toMatchObject({ alreadyCreated: false, state: 'draft' })
+  expect(sageState.bills).toHaveLength(1)
+  expect(testEntry()).toMatchObject({ status: 'created', billKey: again.body.billKey, previousBillKeys: [oldKey] })
+  expect(await contextBillState()).toBe('draft')
+})
+
+it('never creates a new bill when Intacct cannot be asked about the earlier draft', async () => {
+  await createFirstDraft()
+  sageState.mode = 'lookup-error'
+  expect(await contextBillState()).toBe('unknown')
+  const p = await preview()
+  const again = await create(p.body.hash)
+  expect(again.status).toBe(502)
+  expect(sageState.bills).toHaveLength(1)
+  expect(repository.reclaimEntry).not.toHaveBeenCalled()
+  expect(testEntry().status).toBe('created')
+})
+
+it('refuses to recreate when the deleted draft was replaced by a bill with the same number', async () => {
+  await createFirstDraft()
+  sageState.bills.length = 0
+  sageState.bills.push({ key: 'manual', entityId: 'T010', billNumber: 'TEST-AP-501', state: 'draft' })
+  const p = await preview()
+  const again = await create(p.body.hash)
+  expect(again.status).toBe(409)
+  expect(again.body.error || again.body.message).toMatch(/already exists in Intacct/)
   expect(sageState.bills).toHaveLength(1)
 })
 

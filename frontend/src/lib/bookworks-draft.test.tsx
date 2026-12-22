@@ -255,6 +255,35 @@ it('invalidates the preview when COGS changes', async () => {
   ).toBeNull()
   expect(api.createDraft).not.toHaveBeenCalled()
 })
+const withBill = (billState?: string) =>
+  api.context.mockResolvedValue({
+    ...context,
+    entry: { status: 'created', billKey: '9001', entityId: 'A210', billState },
+  })
+it.each([
+  ['draft', /Draft \(not posted\)/],
+  ['posted', /· Posted/],
+  ['paid', /· Paid/],
+  ['unknown', /Status could not be checked right now/],
+])('shows the bill as %s from Intacct and does not offer a new draft', async (state, text) => {
+  withBill(state)
+  render(<BookworksDraft entityId="A210" invoice={invoice} />)
+  await waitFor(() => expect(screen.getByText(text)).toBeTruthy())
+  expect(screen.queryByRole('button', { name: 'Preview draft' })).toBeNull()
+})
+it('says a draft was deleted in Intacct and lets it be previewed and created again', async () => {
+  withBill('deleted')
+  render(<BookworksDraft entityId="A210" invoice={invoice} />)
+  await ready()
+  expect(screen.getByText('Draft deleted in Intacct')).toBeTruthy()
+  expect(screen.queryByText(/Intacct draft reference/)).toBeNull()
+  fireEvent.click(screen.getByRole<HTMLButtonElement>('button', { name: 'Preview draft' }))
+  await waitFor(() =>
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Create draft in production Intacct' }),
+    ).toBeTruthy(),
+  )
+})
 it('refreshes creation status after an ambiguous failure', async () => {
   api.createDraft.mockRejectedValue(new Error('Check Intacct before retrying'))
   render(<BookworksDraft entityId="A210" invoice={invoice} />)
