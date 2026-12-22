@@ -21,7 +21,9 @@ import {
   LogOut,
   Settings,
   Tablet,
+  Truck,
 } from 'lucide-react'
+import { fleetLinks, isFleetPath } from '@/lib/fleet-navigation'
 import { cn } from '@/lib/utils'
 import { getTokenPayload } from '@/lib/permissions'
 import { disconnectHubSupportSocket } from '@/lib/hubSocket'
@@ -108,7 +110,8 @@ function RouteComponent() {
     !!matchRoute({ to: '/fuel-rec', fuzzy: true })
   const isCipherActive = !!matchRoute({ to: '/cipher', fuzzy: true })
   const isSettingsActive = !!matchRoute({ to: '/settings', fuzzy: true })
-  const isHubActive = location.pathname.startsWith('/hub')
+  const isFleetActive = isFleetPath(location.pathname)
+  const isHubActive = section === 'hub' && !isFleetActive
   const isIssuesActive = location.pathname.startsWith('/issues')
   const isAcademyActive = location.pathname.startsWith('/academy')
   const isReportsActive = location.pathname.startsWith('/reports')
@@ -142,6 +145,10 @@ function RouteComponent() {
       { path: '/hub/payables', perm: 'hub.payables' },
       { path: '/hub/receivables', perm: 'hub.receivables' },
     ].find((r) => can(r.perm, 'read'))?.path ?? '/hub/cdn'
+
+  const fleetTo = fleetLinks.find(({ permission }) =>
+    can(permission, 'read'),
+  )?.path
 
   const academyTo = '/academy/courses/'
 
@@ -248,6 +255,23 @@ function RouteComponent() {
                 </Link>
               </TooltipTrigger>
               <TooltipContent side="right">The Hub</TooltipContent>
+            </Tooltip>
+          )}
+          {fleetTo && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Link
+                  to={fleetTo}
+                  aria-label="Fleet"
+                  className={cn(
+                    'flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground',
+                    isFleetActive && 'bg-accent/80 text-accent-foreground',
+                  )}
+                >
+                  <Truck className="h-5 w-5" />
+                </Link>
+              </TooltipTrigger>
+              <TooltipContent side="right">Fleet</TooltipContent>
             </Tooltip>
           )}
           {can('academy', 'read') && (
