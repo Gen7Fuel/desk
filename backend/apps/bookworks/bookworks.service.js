@@ -115,13 +115,17 @@ async function searchInvoices(invoiceNumber, offset = 0, client) {
   return { invoiceNumber: query, offset, pageSize: PAGE_SIZE, hasMore: rows.length === PAGE_SIZE, invoices, warnings }
 }
 
+function resolveClient(client) {
+  return client || createClient({ baseUrl: process.env.BOOKWORKS_API_URL, publicKey: process.env.BOOKWORKS_PUBLIC_KEY, privateKey: process.env.BOOKWORKS_PRIVATE_KEY })
+}
+
 async function loadInvoice(id, client) {
   if (!Number.isSafeInteger(id) || id < 1) throw error('Invalid Bookworks invoice ID.', 400)
-  client ||= createClient({ baseUrl: process.env.BOOKWORKS_API_URL, publicKey: process.env.BOOKWORKS_PUBLIC_KEY, privateKey: process.env.BOOKWORKS_PRIVATE_KEY })
+  client = resolveClient(client)
   const rows = await client.read('/api/v1/vendor/invoices', { vendorInvoiceIDs: [id], limit: 1, offset: 0 })
   if (!rows.length) throw error('Bookworks invoice not found.', 404)
   if (rows.length !== 1 || rows[0].id !== id) throw error('Bookworks returned an unexpected invoice reference.')
   return normalizeInvoice(rows[0])
 }
 
-module.exports = { searchInvoices, loadInvoice, createClient, createToken, PAGE_SIZE }
+module.exports = { searchInvoices, loadInvoice, normalizeInvoice, resolveClient, createClient, createToken, PAGE_SIZE }

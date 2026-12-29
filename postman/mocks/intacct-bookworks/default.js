@@ -40,7 +40,7 @@ function createHandler(state = {}) {
       const key = String(9001 + state.bills.length)
       state.bills.push({ key, entityId, billNumber: body.billNumber, state: body.state })
       const result = { 'ia::result': { key } }
-      if (state.mode === 'timeout') return setTimeout(() => send(201, result), 250)
+      if (state.mode === 'timeout') return setTimeout(() => send(201, result), 1500)
       return send(201, result)
     })
   }

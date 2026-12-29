@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Desk Bookworks invoice lookup
-  version: 1.2.0
+  version: 1.3.0
   description: Bookworks AP lookup and Intacct draft creation. Read requires hub.intacct.read; writes additionally require hub.intacct.update. Credentials stay on the backend.
 security:
   - bearerAuth: []
@@ -117,8 +117,8 @@ paths:
               properties:
                 cogsType: { type: string, enum: [fuel, freight] }
       responses:
-        '200': { description: 'Preview with an entity-bound SHA256 hash, source identifiers, vendor, entity ID, company label, CAD, dates, cogsType/cogsAccount, hstAccount and integer costCents/hstCents/totalCents. HST is read from BookWorks GL 22000 and debited to Intacct GL 20302 (hstAccount). The destination is included in the preview hash. Intacct creates the vendor-default AP offset.' }
-        '400': { description: Invalid entity or invoice ID, unposted invoice, missing mapping, invalid source amounts/dates or inactive vendor }
+        '200': { description: 'Preview with an entity-bound SHA256 hash, source identifiers, vendor, entity ID, company label, CAD, dates, cogsType/cogsAccount, hstAccount and integer costCents/hstCents/totalCents, recordIds (every Bookworks record combined on the bill) and extraLines (kind freight or adjustment, account 51050, cents). totalCents is the sum of costCents, extraLines and hstCents. Adjustments come from the Bookworks general ledger. HST is read from BookWorks GL 22000 and debited to Intacct GL 20302 (hstAccount). The destination is included in the preview hash. Intacct creates the vendor-default AP offset.' }
+        '400': { description: Invalid entity or invoice ID, unposted invoice, missing mapping, invalid source amounts/dates, missing or unreconciled ledger entry, negative freight, or inactive vendor }
         '401': { description: Invalid Desk authentication }
         '403': { description: Missing read/update permission }
         '404': { description: Source invoice not found }

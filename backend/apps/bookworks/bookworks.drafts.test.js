@@ -38,7 +38,7 @@ beforeEach(async () => {
   bw = http.createServer(bwMock.createHandler(bwState)); sage = http.createServer(sageMock.createHandler(sageState))
   await Promise.all([bw, sage].map(server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve))))
   client = createClient({ baseUrl: `http://127.0.0.1:${bw.address().port}`, publicKey: bwMock.PUBLIC_KEY, privateKey: bwMock.PRIVATE_KEY, allowHttp: true })
-  const sageOptions = { baseUrl: `http://127.0.0.1:${sage.address().port}/`, clientId: 'synthetic-client', clientSecret: 'synthetic-secret', allowHttp: true, timeoutMs: 80 }
+  const sageOptions = { baseUrl: `http://127.0.0.1:${sage.address().port}/`, clientId: 'synthetic-client', clientSecret: 'synthetic-secret', allowHttp: true, timeoutMs: 1000 }
   const sharedVendor = { vendorId: 'V001', vendorName: 'Example Company Ltd' }
   mappings = new Map(['T010', 'A210'].map(entityId => [fixtureMappingKey(entityId), sharedVendor]))
   entries = new Map()
@@ -355,4 +355,86 @@ it('retains the reference when Intacct succeeds but saving the local result fail
 it('normalizes invoice ID lookups and handles missing IDs', async () => {
   expect((await loadInvoice(501, client)).invoiceNumber).toBe('TEST-AP-501')
   await expect(loadInvoice(999, client)).rejects.toMatchObject({ status: 404 })
+})
+
+// Synthetic consolidated invoice: a fuel record, a freight record, and an
+// adjustment that exists only in the ledger.
+const fuelRecord = () => ({ ...invoice(), description: 'Supplier Invoice', totalAmount: 1130, distributions: [
+  { glAccountCode: '22000', debitOrCredit: 'D', description: 'Sales Tax', amount: 130 },
+  { glAccountCode: '29999', debitOrCredit: 'D', description: 'Purchases Clearing', amount: 1000 },
+] })
+const freightRecord = () => ({ ...invoice(), id: 502, description: 'Freight Invoice', totalAmount: 200,
+  distributions: [{ glAccountCode: '29999', debitOrCredit: 'D', description: 'Freight Charges', amount: 200 }] })
+function consolidated(records, adjustments = [[50]]) {
+  bwState.invoices = records
+  bwState.ledger = bwMock.ledgerFor(records, adjustments)
+}
+const sentLines = () => sageState.requests.find(r => r.path === '/objects/accounts-payable/bill').body.lines.map(l => [l.glAccount.id, l.txnAmount])
+
+it('combines fuel, freight and the ledger adjustment on one bill', async () => {
+  consolidated([fuelRecord(), freightRecord()])
+  const p = await preview()
+  expect(p.status).toBe(200)
+  expect(p.body).toMatchObject({ recordIds: [501, 502], costCents: 100000, hstCents: 13000, totalCents: 138000, extraLines: [
+    { kind: 'freight', account: '51050', cents: 20000 }, { kind: 'adjustment', account: '51050', cents: 5000 },
+  ] })
+  expect((await create(p.body.hash)).status).toBe(200)
+  expect(sentLines()).toEqual([['50200', '1000.00'], ['51050', '200.00'], ['51050', '50.00'], ['20302', '130.00']])
+})
+
+it('treats either record as the same bill and never creates a second one', async () => {
+  consolidated([fuelRecord(), freightRecord()])
+  const first = await preview()
+  expect((await create(first.body.hash)).status).toBe(200)
+  const other = await call('post', '/invoices/502/draft-preview', { cogsType: 'fuel' })
+  expect(other.body.hash).toBe(first.body.hash)
+  expect((await call('get', '/invoices/502/intacct-context')).body.entry).toMatchObject({ status: 'created' })
+  const again = await call('post', '/invoices/502/intacct-draft', { cogsType: 'fuel', previewHash: other.body.hash })
+  expect(again.body).toMatchObject({ alreadyCreated: true })
+  expect(sageState.bills).toHaveLength(1)
+})
+
+it('adds the adjustment as freight on a fuel-only invoice, matching the word in any case', async () => {
+  consolidated([fuelRecord()])
+  bwState.ledger.find(line => line.description === 'Adjustment').description = 'Price ADJUSTMENT'
+  const p = await preview()
+  expect(p.body).toMatchObject({ costCents: 100000, hstCents: 13000, totalCents: 118000, extraLines: [{ kind: 'adjustment', cents: 5000 }] })
+})
+
+it('keeps an adjustment on the HST account with HST', async () => {
+  consolidated([fuelRecord()], [[5, '22000']])
+  expect((await preview()).body).toMatchObject({ hstCents: 13500, totalCents: 113500, extraLines: [] })
+})
+
+it('nets a credit adjustment against freight and blocks it against fuel', async () => {
+  consolidated([fuelRecord(), freightRecord()], [[-50]])
+  expect((await preview()).body).toMatchObject({ totalCents: 128000, extraLines: [{ kind: 'freight', cents: 15000 }] })
+  consolidated([fuelRecord()], [[-50]])
+  expect((await preview()).status).toBe(400)
+  expect((await preview('freight')).body).toMatchObject({ costCents: 95000, extraLines: [] })
+  consolidated([fuelRecord(), freightRecord()], [[-500]])
+  expect((await preview()).status).toBe(400)
+})
+
+it('blocks drafts when the ledger is missing, ambiguous, or does not match the records', async () => {
+  consolidated([fuelRecord()])
+  const good = bwState.ledger
+  for (const ledger of [
+    [],
+    good.map((line, index) => index ? line : { ...line, sourceID: 1 }),
+    good.map(line => line.description === 'Adjustment' ? { ...line, description: 'Rounding' } : line),
+    good.filter(line => line.accountID !== 909),
+  ]) {
+    bwState.ledger = ledger
+    expect((await preview()).status).toBe(400)
+  }
+  expect(sageState.bills).toHaveLength(0)
+})
+
+it('rejects a preview made before an adjustment appeared', async () => {
+  consolidated([fuelRecord()], [])
+  const p = await preview()
+  consolidated([fuelRecord()])
+  expect((await create(p.body.hash)).status).toBe(409)
+  expect(sageState.bills).toHaveLength(0)
 })

@@ -54,6 +54,14 @@ Fuel (50200) is the default; Freight uses 51050. Optional PDFs are inspected loc
 
 Drafts use CAD, the selected entity as their line location, the Bookworks invoiceDate as invoice/posting date, and its dueDate. Desk reads HST from Bookworks GL 22000 and debits Intacct GL 20302 (Government liability - ITC). The preview shows the destination account. The remaining total, including provincial tax, is debited to the selected COGS account. Intacct credits the vendor default AP control account automatically. Distribution totals must reconcile exactly in cents. The selected entity must support the required accounts and Canadian tax solution 3 / zero-tax detail 69.
 
+### Consolidated invoices and adjustments
+
+All posted records with the same vendor and invoice number, dated within 7 days of the selected one, go on one bill. When they include both "Freight Invoice" records and others, the freight records' cost goes to 51050 and the rest to the selected COGS account.
+
+Adjustments are not in the invoice records. Desk reads the invoice's purchase entry from the Bookworks general ledger and takes every line whose description contains "adjustment" (any case). It goes to 51050 with no HST, except a line on GL 22000, which stays with HST. A credit adjustment reduces freight; the draft is blocked if freight would be negative. It is also blocked when there is no ledger entry, more than one, or the payable total differs from the records plus adjustments.
+
+One draft entry covers all combined records. The API keys need read access to general ledger entries and accounts.
+
 Preview and creation reload the source invoice and validate the active vendor. A preview hash blocks stale submissions, including reuse after the entity changes. A unique MongoDB index reserves each source/entity/invoice before sending. Existing vendor/invoice-number bills are checked in the selected Intacct entity. Explicit validation failures permit retry; timeouts or ambiguous results block further writes until manually reconciled. A crash during creation also requires manual review. No automatic creation retry is performed.
 
 Read routes are GET /intacct/vendors?q= and GET /invoices/:invoiceId/intacct-context. Update routes are PUT /invoices/:invoiceId/vendor-mapping with vendorId, POST /invoices/:invoiceId/draft-preview with cogsType, and POST /invoices/:invoiceId/intacct-draft with cogsType and previewHash. All paths start /api/bookworks. All five routes accept entityId as a query parameter. An omitted entity selects T010. Blank, repeated and invalid values return HTTP 400. Reads require hub.intacct.read and updates additionally require hub.intacct.update. The server validates the entity and controls source amounts, currency and draft state.
