@@ -624,14 +624,25 @@ export function BookworksDraft({
                 </TableRow>
               </TableHeader>
               <TableBody className="tabular-nums">
-                <TableRow>
-                  <TableCell>
-                    COGS {preview.cogsType === 'fuel' ? 'Fuel' : 'Freight'} —{' '}
-                    {preview.cogsAccount}
-                  </TableCell>
-                  <TableCell className="text-right">{money(preview.costCents)}</TableCell>
-                  <TableCell />
-                </TableRow>
+                {preview.costCents > 0 && (
+                  <TableRow>
+                    <TableCell>
+                      COGS {preview.cogsType === 'fuel' ? 'Fuel' : 'Freight'} —{' '}
+                      {preview.cogsAccount}
+                    </TableCell>
+                    <TableCell className="text-right">{money(preview.costCents)}</TableCell>
+                    <TableCell />
+                  </TableRow>
+                )}
+                {preview.extraLines?.map((line) => (
+                  <TableRow key={line.kind}>
+                    <TableCell>
+                      {line.kind === 'freight' ? 'Freight' : 'Adjustment'} — {line.account}
+                    </TableCell>
+                    <TableCell className="text-right">{money(line.cents)}</TableCell>
+                    <TableCell />
+                  </TableRow>
+                ))}
                 <TableRow>
                   <TableCell>{preview.hstAccount ? `HST — ${preview.hstAccount}` : 'HST'}</TableCell>
                   <TableCell className="text-right">{money(preview.hstCents)}</TableCell>
@@ -645,6 +656,12 @@ export function BookworksDraft({
               </TableBody>
             </Table>
           </div>
+          {(preview.recordIds?.length ?? 0) > 1 && (
+            <p role="status" className="text-sm text-amber-200">
+              This bill combines BookWorks records{' '}
+              {preview.recordIds?.map((id) => `#${id}`).join(', ')} for invoice {preview.invoiceNumber}.
+            </p>
+          )}
           <p className="text-sm text-slate-300">
             The draft will remain unposted for review in Intacct (
             {preview.entityId} · {preview.company}).

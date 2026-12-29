@@ -82,6 +82,10 @@ export type BookworksPreview = {
   hstCents: number
   hstAccount: string
   totalCents: number
+  // Every Bookworks record combined on this bill.
+  recordIds?: Array<number>
+  // Freight records and ledger adjustments, listed apart from the COGS line.
+  extraLines?: Array<{ kind: 'freight' | 'adjustment'; account: string; cents: number }>
   hash: string
 }
 async function intacctRequest<T>(

@@ -52,6 +52,7 @@
     "vite-tsconfig-paths": "^6.0.2"
   },
   "overrides": {
+    "es-toolkit": "^1.53.1",
     "exceljs": {
       "unzipper": "~0.12.4"
     },
