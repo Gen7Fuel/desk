@@ -322,13 +322,13 @@ it('shows freight and adjustment lines and the records combined on the bill', as
     recordIds: [501, 502],
     extraLines: [
       { kind: 'freight', account: '51050', cents: 2000 },
-      { kind: 'adjustment', account: '51050', cents: 500 },
+      { kind: 'adjustment', account: '20302', cents: 500 },
     ],
   })
   render(<BookworksDraft entityId="A210" invoice={invoice} />)
   await ready()
   fireEvent.click(screen.getByRole<HTMLButtonElement>('button', { name: 'Preview draft' }))
   await waitFor(() => expect(screen.getByText('Freight — 51050')).toBeTruthy())
-  expect(screen.getByText('Adjustment — 51050')).toBeTruthy()
+  expect(screen.getByText('Adjustment — 20302')).toBeTruthy()
   expect(screen.getByText(/combines BookWorks records #501, #502/)).toBeTruthy()
 })

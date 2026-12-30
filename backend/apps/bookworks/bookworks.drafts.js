@@ -49,28 +49,25 @@ function buildPreview(source, vendor, cogsType, target = resolveIntacctEntity(),
   // Freight records get their own line only when the invoice also has other charges.
   const mixed = amounts.some(row => row.freight) && amounts.some(row => !row.freight)
   const cost = row => row.totalCents - row.hstCents
-  let costCents = sum(amounts.filter(row => !mixed || !row.freight), cost)
-  let freightCents = mixed ? sum(amounts.filter(row => row.freight), cost) : 0
-  let adjustmentCents = adjustment.costCents
-  const hstCents = sum(amounts, row => row.hstCents) + adjustment.hstCents
+  const costCents = sum(amounts.filter(row => !mixed || !row.freight), cost)
+  const freightCents = mixed ? sum(amounts.filter(row => row.freight), cost) : 0
+  // An adjustment carries no HST of its own but posts to the same Intacct account:
+  // a charge gets its own line there, a credit comes off the HST line.
+  const adjustmentCents = Math.max(adjustment.costCents, 0)
+  const adjustmentCreditCents = Math.max(-adjustment.costCents, 0)
+  const hstCents = sum(amounts, row => row.hstCents) + adjustment.hstCents - adjustmentCreditCents
   const totalCents = sum(amounts, row => row.totalCents) + adjustment.costCents + adjustment.hstCents
-  // A credit adjustment reduces freight charges, and never fuel.
-  if (adjustmentCents < 0 && (mixed || cogsType === 'freight')) {
-    if (mixed) freightCents += adjustmentCents
-    else costCents += adjustmentCents
-    adjustmentCents = 0
-  }
-  if (adjustmentCents < 0 || freightCents < 0) throw error('The adjustment would make freight negative. Review the invoice manually.')
-  if (hstCents < 0 || costCents < 0 || costCents + freightCents + adjustmentCents <= 0) throw error('The HST or COGS amount is invalid. Review the invoice manually.')
+  if (adjustmentCreditCents && hstCents < 0) throw error('The adjustment credit is larger than the HST. Review the invoice manually.')
+  if (hstCents < 0 || costCents < 0 || freightCents < 0 || costCents + freightCents <= 0) throw error('The HST or COGS amount is invalid. Review the invoice manually.')
   const primary = records.find((record, index) => !amounts[index].freight) || records[0]
   const preview = {
     invoiceId: primary.id, recordIds: records.map(record => record.id), invoiceNumber: primary.invoiceNumber, ...target, currency: 'CAD',
     vendor, cogsType, cogsAccount: cogsType === 'fuel' ? '50200' : FREIGHT_ACCOUNT,
     invoiceDate: calendarDate(primary.invoiceDate), postingDate: calendarDate(primary.invoiceDate), dueDate: calendarDate(primary.dueDate),
-    costCents, hstCents, hstAccount: INTACCT_HST_ACCOUNT, totalCents,
+    costCents, hstCents, hstAccount: INTACCT_HST_ACCOUNT, adjustmentCreditCents, totalCents,
     extraLines: [
       { kind: 'freight', account: FREIGHT_ACCOUNT, cents: freightCents },
-      { kind: 'adjustment', account: FREIGHT_ACCOUNT, cents: adjustmentCents },
+      { kind: 'adjustment', account: INTACCT_HST_ACCOUNT, cents: adjustmentCents },
     ].filter(line => line.cents),
   }
   preview.hash = hash({ records, adjustment, preview })
@@ -81,7 +78,7 @@ function buildBill(preview) {
   const lines = []
   if (preview.costCents) lines.push({ account: preview.cogsAccount, cents: preview.costCents, memo: `COGS ${preview.cogsType}` })
   for (const line of preview.extraLines) lines.push({ account: line.account, cents: line.cents, memo: line.kind === 'freight' ? 'Freight' : 'Adjustment' })
-  if (preview.hstCents) lines.push({ account: preview.hstAccount, cents: preview.hstCents, memo: `HST from Bookworks GL ${BOOKWORKS_HST_ACCOUNT}` })
+  if (preview.hstCents) lines.push({ account: preview.hstAccount, cents: preview.hstCents, memo: `HST from Bookworks GL ${BOOKWORKS_HST_ACCOUNT}${preview.adjustmentCreditCents ? `, less adjustment ${(preview.adjustmentCreditCents / 100).toFixed(2)}` : ''}` })
   return {
     billNumber: preview.invoiceNumber, vendor: { id: preview.vendor.id },
     description: `Bookworks invoice ${preview.invoiceNumber}`, referenceNumber: `Bookworks ${preview.recordIds.map(id => `#${id}`).join(', ')}`,

@@ -58,7 +58,7 @@ Drafts use CAD, the selected entity as their line location, the Bookworks invoic
 
 All posted records with the same vendor and invoice number, dated within 7 days of the selected one, go on one bill. When they include both "Freight Invoice" records and others, the freight records' cost goes to 51050 and the rest to the selected COGS account.
 
-Adjustments are not in the invoice records. Desk reads the invoice's purchase entry from the Bookworks general ledger and takes every line whose description contains "adjustment" (any case). It goes to 51050 with no HST, except a line on GL 22000, which stays with HST. A credit adjustment reduces freight; the draft is blocked if freight would be negative. It is also blocked when there is no ledger entry, more than one, or the payable total differs from the records plus adjustments.
+Adjustments are not in the invoice records. Desk reads the invoice's purchase entry from the Bookworks general ledger and takes every line whose description contains "adjustment" (any case). It goes to Intacct GL 20302 as its own line, with no HST calculated on it; a line on GL 22000 is added to the HST line instead. A credit adjustment is taken off the HST line; the draft is blocked if it is larger than the HST. It is also blocked when there is no ledger entry, more than one, or the payable total differs from the records plus adjustments.
 
 One draft entry covers all combined records. The API keys need read access to general ledger entries and accounts.
 
