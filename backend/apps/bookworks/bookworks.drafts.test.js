@@ -376,10 +376,10 @@ it('combines fuel, freight and the ledger adjustment on one bill', async () => {
   const p = await preview()
   expect(p.status).toBe(200)
   expect(p.body).toMatchObject({ recordIds: [501, 502], costCents: 100000, hstCents: 13000, totalCents: 138000, extraLines: [
-    { kind: 'freight', account: '51050', cents: 20000 }, { kind: 'adjustment', account: '51050', cents: 5000 },
+    { kind: 'freight', account: '51050', cents: 20000 }, { kind: 'adjustment', account: '20302', cents: 5000 },
   ] })
   expect((await create(p.body.hash)).status).toBe(200)
-  expect(sentLines()).toEqual([['50200', '1000.00'], ['51050', '200.00'], ['51050', '50.00'], ['20302', '130.00']])
+  expect(sentLines()).toEqual([['50200', '1000.00'], ['51050', '200.00'], ['20302', '50.00'], ['20302', '130.00']])
 })
 
 it('treats either record as the same bill and never creates a second one', async () => {
@@ -394,7 +394,7 @@ it('treats either record as the same bill and never creates a second one', async
   expect(sageState.bills).toHaveLength(1)
 })
 
-it('adds the adjustment as freight on a fuel-only invoice, matching the word in any case', async () => {
+it('adds the adjustment to 20302 on a fuel-only invoice, matching the word in any case', async () => {
   consolidated([fuelRecord()])
   bwState.ledger.find(line => line.description === 'Adjustment').description = 'Price ADJUSTMENT'
   const p = await preview()
@@ -406,13 +406,14 @@ it('keeps an adjustment on the HST account with HST', async () => {
   expect((await preview()).body).toMatchObject({ hstCents: 13500, totalCents: 113500, extraLines: [] })
 })
 
-it('nets a credit adjustment against freight and blocks it against fuel', async () => {
+it('takes a credit adjustment off the HST line and leaves fuel and freight alone', async () => {
   consolidated([fuelRecord(), freightRecord()], [[-50]])
-  expect((await preview()).body).toMatchObject({ totalCents: 128000, extraLines: [{ kind: 'freight', cents: 15000 }] })
-  consolidated([fuelRecord()], [[-50]])
-  expect((await preview()).status).toBe(400)
-  expect((await preview('freight')).body).toMatchObject({ costCents: 95000, extraLines: [] })
-  consolidated([fuelRecord(), freightRecord()], [[-500]])
+  const p = await preview()
+  expect(p.body).toMatchObject({ costCents: 100000, hstCents: 8000, adjustmentCreditCents: 5000, totalCents: 128000,
+    extraLines: [{ kind: 'freight', cents: 20000 }] })
+  expect((await create(p.body.hash)).status).toBe(200)
+  expect(sentLines()).toEqual([['50200', '1000.00'], ['51050', '200.00'], ['20302', '80.00']])
+  consolidated([fuelRecord()], [[-500]])
   expect((await preview()).status).toBe(400)
 })
 

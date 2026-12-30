@@ -85,6 +85,8 @@ export type BookworksPreview = {
   // Every Bookworks record combined on this bill.
   recordIds?: Array<number>
   // Freight records and ledger adjustments, listed apart from the COGS line.
+  // A credit adjustment already subtracted from hstCents.
+  adjustmentCreditCents?: number
   extraLines?: Array<{ kind: 'freight' | 'adjustment'; account: string; cents: number }>
   hash: string
 }

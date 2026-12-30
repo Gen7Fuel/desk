@@ -644,7 +644,11 @@ export function BookworksDraft({
                   </TableRow>
                 ))}
                 <TableRow>
-                  <TableCell>{preview.hstAccount ? `HST — ${preview.hstAccount}` : 'HST'}</TableCell>
+                  <TableCell>
+                    {preview.hstAccount ? `HST — ${preview.hstAccount}` : 'HST'}
+                    {!!preview.adjustmentCreditCents &&
+                      ` (after ${money(preview.adjustmentCreditCents)} adjustment credit)`}
+                  </TableCell>
                   <TableCell className="text-right">{money(preview.hstCents)}</TableCell>
                   <TableCell />
                 </TableRow>
