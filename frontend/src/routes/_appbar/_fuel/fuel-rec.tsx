@@ -361,7 +361,7 @@ function RouteComponent() {
                   >
                     <CalendarIcon className="mr-2 h-4 w-4" />
                     {from ? (
-                      format(parseISO(from), 'PPP')
+                      format(parseISO(from), 'MMM d, yyyy')
                     ) : (
                       <span>Pick a date</span>
                     )}
@@ -395,7 +395,7 @@ function RouteComponent() {
                   >
                     <CalendarIcon className="mr-2 h-4 w-4" />
                     {to ? (
-                      format(parseISO(to), 'PPP')
+                      format(parseISO(to), 'MMM d, yyyy')
                     ) : (
                       <span>Pick a date</span>
                     )}
