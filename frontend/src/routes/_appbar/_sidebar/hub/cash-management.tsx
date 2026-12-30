@@ -960,7 +960,7 @@ function RouteComponent() {
                 className={cn('w-[180px] justify-start text-left font-normal')}
               >
                 <CalendarIcon className="mr-2 h-4 w-4" />
-                {date ? format(parseISO(date), 'PPP') : 'Pick a date'}
+                {date ? format(parseISO(date), 'MMM d, yyyy') : 'Pick a date'}
               </Button>
             </PopoverTrigger>
             <PopoverContent className="w-auto p-0" align="start">
