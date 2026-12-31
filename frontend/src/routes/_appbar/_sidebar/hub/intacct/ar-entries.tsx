@@ -5,6 +5,7 @@ import { format } from 'date-fns'
 import { Loader2 } from 'lucide-react'
 import type { PurchaseType, SaleTax, TaxContext } from '@/lib/ar-tax'
 import type { ArLinks, WeekSale } from '@/components/custom/ArCustomerLinks'
+import { assertWeekNotInvoiced } from '@/lib/ar-invoice-check'
 import { can, getExternalToken } from '@/lib/permissions'
 import { apiFetch } from '@/lib/api'
 import { getSageToken, resolveSiteEntity } from '@/lib/sage-site'
@@ -718,6 +719,13 @@ function SiteInvoicePanel({
     setCreateError('')
     try {
       const customer = await findGen7LpCustomer(sageToken, entityLocationId)
+      await assertWeekNotInvoiced({
+        sageToken,
+        customerId: customer.id,
+        weekStartDate: range.startDate,
+        referenceContains: 'AR Invoice',
+        entityId: entityLocationId,
+      })
       const result = await createSiteInvoice(
         sageToken,
         entityLocationId,
@@ -954,6 +962,13 @@ function CustomerInvoicePanel({
     setCreating(true)
     setCreateError('')
     try {
+      // Before any write; the AP bills follow only a new invoice.
+      await assertWeekNotInvoiced({
+        sageToken,
+        customerId: customer.id,
+        weekStartDate: range.startDate,
+        referenceContains: 'charges on account',
+      })
       const result = await createInvoice(
         sageToken,
         customer,

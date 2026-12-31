@@ -103,10 +103,15 @@ describe('AR Entries customer links', () => {
     renderPage()
     await screen.findByText(/not on any customer/)
     expect(screen.getByText('$58.01')).toBeDefined()
-    fireEvent.change(
-      screen.getByLabelText('Intacct customer for GPMC Account'),
-      { target: { value: 'C00032' } },
-    )
+    fireEvent.click(screen.getByRole('button', { name: 'Link GPMC Account' }))
+    const tick = (name: RegExp) =>
+      screen.getByRole<HTMLInputElement>('checkbox', { name })
+    fireEvent.click(tick(/Exact Customer/))
+    fireEvent.click(tick(/GPMC Management/))
+    // Only one can be ticked, and nothing is saved before Done.
+    expect(tick(/Exact Customer/).checked).toBe(false)
+    expect(saved()).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
     await waitFor(() =>
       expect(screen.queryByText(/not on any customer/)).toBeNull(),
     )

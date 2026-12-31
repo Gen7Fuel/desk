@@ -207,6 +207,66 @@ router.get('/invoice-lookup', allow(INVOICING_SUBMIT), async (req, res) => {
 })
 
 /**
+ * GET /sage/period-invoice-lookup?customerId=...&from=...&to=...&referenceContains=...
+ * Finds an AR Entries invoice already made for this customer in this week, so
+ * that the same sales are not billed twice. Matching on the invoice date also
+ * catches one made earlier in the week for only part of it.
+ * Returns { invoice: { key, invoiceNumber, state } } or { invoice: null }.
+ * Expects the Sage access token in the X-Sage-Token request header.
+ * Optionally reads X-Sage-Entity for the entity ID; falls back to LOCATION_ID.
+ */
+router.get('/period-invoice-lookup', allow(INTACCT), async (req, res) => {
+  try {
+    const sageToken = req.headers['x-sage-token']
+    if (!sageToken) {
+      return res.status(400).json({ message: 'Missing X-Sage-Token header.' })
+    }
+    const text = (v) => (typeof v === 'string' ? v.trim() : '')
+    const customerId = text(req.query.customerId)
+    const from = text(req.query.from)
+    const to = text(req.query.to)
+    const referenceContains = text(req.query.referenceContains)
+    const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v)
+    if (!/^[A-Za-z0-9_-]+$/.test(customerId) || !isDate(from) || !isDate(to) || !referenceContains) {
+      return res.status(400).json({ message: 'customerId, from, to and referenceContains are required.' })
+    }
+
+    const response = await fetch(`${SAGE_BASE}services/core/query`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${sageToken}`,
+        'Content-Type': 'application/json',
+        'X-IA-API-Param-Entity': req.headers['x-sage-entity'] || LOCATION_ID,
+      },
+      body: JSON.stringify({
+        object: 'accounts-receivable/invoice',
+        fields: ['key', 'invoiceNumber', 'state'],
+        filters: [
+          { $eq: { 'customer.id': customerId } },
+          { $gte: { invoiceDate: from } },
+          { $lte: { invoiceDate: to } },
+          { $contains: { referenceNumber: referenceContains } },
+        ],
+        filterExpression: '1 and 2 and 3 and 4',
+        size: 1,
+      }),
+    })
+    const data = await response.json().catch(() => null)
+    if (!response.ok) {
+      console.error('[sage/period-invoice-lookup] Sage error:', response.status, JSON.stringify(data, null, 2))
+      return res.status(response.status).json(data ?? { message: `Sage returned ${response.status}` })
+    }
+    const found = data?.['ia::result']?.[0]
+    return res.json({
+      invoice: found ? { key: String(found.key), invoiceNumber: found.invoiceNumber ?? '', state: found.state ?? '' } : null,
+    })
+  } catch (err) {
+    console.error('[sage/period-invoice-lookup] error:', err)
+    return res.status(500).json({ message: 'Sage invoice lookup failed.' })
+  }
+})
+
+/**
  * GET /sage/bill-lookup?billNumber=...&billNumber=...&vendorId=...&glAccount=...&txnAmount=...
  * Finds an existing AP bill for a supplier whose invoice number is one of the
  * given numbers AND that has a line on glAccount for exactly txnAmount, so a
