@@ -152,8 +152,8 @@ router.post('/bill', allow(INVOICING_SUBMIT, INTACCT, PAYABLES), async (req, res
 /**
  * GET /sage/invoice-lookup?bookworksNumber=...&reference=...
  * Finds an AR invoice already made from a BookWorks invoice, so that the same
- * PDF is not billed twice. The reference is "BW#<number>" (new process) or
- * starts with "BW#<number> "; older ones are recognised by their BOL reference.
+ * PDF is not billed twice. The reference is the bare number (new process) or
+ * starts with "BW#<number>"; older ones are recognised by their BOL reference.
  * Returns { invoice: { key, invoiceNumber, state } } or { invoice: null }.
  * Expects the Sage access token in the X-Sage-Token request header.
  * Optionally reads X-Sage-Entity for the entity ID; falls back to LOCATION_ID.
@@ -174,6 +174,7 @@ router.get('/invoice-lookup', allow(INVOICING_SUBMIT), async (req, res) => {
     const filters = [{ $eq: { referenceNumber: reference } }]
     // Exact, or followed by a space, so BW#549 does not match BW#5490.
     if (bookworksNumber) {
+      filters.push({ $eq: { referenceNumber: bookworksNumber } })
       filters.push({ $eq: { referenceNumber: `BW#${bookworksNumber}` } })
       filters.push({ $contains: { referenceNumber: `BW#${bookworksNumber} ` } })
     }

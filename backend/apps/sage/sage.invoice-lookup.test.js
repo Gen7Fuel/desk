@@ -21,10 +21,11 @@ it('looks for the BookWorks number or the older BOL reference in the chosen enti
   expect(fetch.mock.calls[0][1].headers['X-IA-API-Param-Entity']).toBe('T010')
   expect(sentQuery().filters).toEqual([
     { $eq: { referenceNumber: 'BOL#7-Site' } },
+    { $eq: { referenceNumber: '5490' } },
     { $eq: { referenceNumber: 'BW#5490' } },
     { $contains: { referenceNumber: 'BW#5490 ' } },
   ])
-  expect(sentQuery().filterExpression).toBe('1 or 2 or 3')
+  expect(sentQuery().filterExpression).toBe('1 or 2 or 3 or 4')
 })
 
 it('sends no filter expression for a single condition', async () => {

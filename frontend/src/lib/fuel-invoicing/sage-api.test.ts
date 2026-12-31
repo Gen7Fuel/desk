@@ -195,7 +195,7 @@ describe('AR invoice reference in the new process', () => {
       { newProcess: true },
     )
     const body = JSON.parse(String(vi.mocked(apiFetch).mock.calls[0][1]?.body))
-    expect(body.referenceNumber).toBe('BW#5517')
+    expect(body.referenceNumber).toBe('5517')
     expect(body.description).toBe('BW#5517 BOL#128473-Oliver Gen7 LP')
   })
 })
