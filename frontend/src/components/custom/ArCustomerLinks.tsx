@@ -7,6 +7,12 @@ import { getArCustomers } from '@/lib/ar-customer-api'
 import { buildResolver } from '@/lib/ar-customer-link'
 import { comparableName, kardpollCustomerName } from '@/lib/ar-customer-match'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 
 async function fetchAllSageCustomers(
   sageToken: string,
@@ -93,6 +99,93 @@ export interface WeekSale {
   amount: number
 }
 
+// Ticking only marks a customer; nothing is saved until Done, so a misclick can
+// be changed first. Closing without Done saves nothing.
+function LinkPicker({
+  name,
+  customers,
+  disabled,
+  onDone,
+}: {
+  name: string
+  customers: Array<SageCustomerRef>
+  disabled: boolean
+  onDone: (sageCustomerId: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [search, setSearch] = useState('')
+  const [chosen, setChosen] = useState<SageCustomerRef | null>(null)
+  const term = search.trim().toLowerCase()
+  const shown = customers.filter((c) =>
+    `${c.name} ${c.id}`.toLowerCase().includes(term),
+  )
+
+  function change(next: boolean) {
+    setOpen(next)
+    setSearch('')
+    setChosen(null)
+  }
+
+  return (
+    <Popover open={open} onOpenChange={change}>
+      <PopoverTrigger asChild>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={disabled}
+          aria-label={`Link ${name}`}
+        >
+          Link to…
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-80 space-y-2 p-2">
+        <Input
+          aria-label="Search customers"
+          placeholder="Type to search…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <div className="max-h-64 overflow-y-auto">
+          {shown.map((c) => (
+            <label
+              key={c.id}
+              className="flex cursor-pointer items-center gap-2 rounded-sm px-1 py-1 text-sm hover:bg-accent"
+            >
+              <input
+                type="checkbox"
+                checked={chosen?.id === c.id}
+                onChange={(e) => setChosen(e.target.checked ? c : null)}
+              />
+              {c.name} ({c.id})
+            </label>
+          ))}
+          {shown.length === 0 && (
+            <p className="px-1 text-sm text-muted-foreground">
+              No customers found.
+            </p>
+          )}
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs text-muted-foreground">
+            {chosen ? `Selected: ${chosen.name}` : 'Nothing selected'}
+          </span>
+          <Button
+            size="sm"
+            disabled={!chosen || disabled}
+            onClick={() => {
+              if (!chosen) return
+              onDone(chosen.id)
+              change(false)
+            }}
+          >
+            Done
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
 // Names that cannot be billed yet: this week's sales first, then the rest of
 // the CStoreOffice list, so that they are linked before anyone renames them.
 export function UnlinkedCustomers({
@@ -172,20 +265,12 @@ export function UnlinkedCustomers({
         {amount === undefined ? '' : `$${amount.toFixed(2)}`}
       </span>
       {canUpdate && (
-        <select
-          aria-label={`Intacct customer for ${name}`}
-          className="h-8 w-80 rounded-md border bg-background px-2 text-sm"
-          value=""
+        <LinkPicker
+          name={name}
+          customers={customers}
           disabled={save.isPending}
-          onChange={(e) => saveLink(name, e.target.value)}
-        >
-          <option value="">Link to…</option>
-          {customers.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name} ({c.id})
-            </option>
-          ))}
-        </select>
+          onDone={(id) => saveLink(name, id)}
+        />
       )}
     </div>
   )
