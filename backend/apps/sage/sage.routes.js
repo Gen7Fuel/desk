@@ -707,6 +707,8 @@ router.get('/customers', allow(INTACCT), async (req, res) => {
         fields: ['id', 'name', 'nsp::FN', 'printTemplates.arInvoice.id'],
         filters: [{ '$contains': { name: q } }],
         filterParameters: { caseSensitiveComparison: false },
+        // Intacct returns 100 rows unless asked; matching sales needs every customer.
+        size: 1000,
         orderBy: [{ id: 'asc' }],
       }),
     })

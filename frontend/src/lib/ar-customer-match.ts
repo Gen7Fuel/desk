@@ -6,17 +6,14 @@ export function kardpollCustomerName(raw: string): string {
 
 // Sage, Hub and Kardpoll names are typed separately, and HTML hides a stray
 // double space, so two names that look identical on screen can differ.
-function comparableName(name: string): string {
-  return name.replace(/\s+/g, ' ').trim().toLowerCase()
-}
-
-export function matchesPurchaseOrderCustomer(
-  orderCustomer: string | null,
-  sageCustomerName: string,
-): boolean {
-  return (
-    comparableName(orderCustomer ?? '') === comparableName(sageCustomerName)
-  )
+// Hub escapes some characters ("&amp;") that Intacct does not.
+export function comparableName(name: string): string {
+  return name
+    .replace(/&amp;/gi, '&')
+    .replace(/&#0?39;/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
 }
 
 export function matchesKardpollCustomer(
