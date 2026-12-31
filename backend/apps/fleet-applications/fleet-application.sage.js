@@ -9,6 +9,9 @@ const ENTITY_ID = 'A210'
 const USERNAME = 'skimWS@GPMC Management Services'
 const CUSTOMER_TYPE = 'Station Customer Account'
 const PAYMENT_TERM = '7 Days'
+// First Nations customers are tax exempt and have their own invoice layout.
+// The Desk AR Entries page warns when an FN customer does not have it.
+const FN_INVOICE_TEMPLATE = 'AR Invoice - Gen7 LP NO TAX FLEET'
 
 const fail = (message, extra = {}) => Object.assign(new Error(message), { status: 502, ...extra })
 
@@ -55,6 +58,7 @@ function buildCustomerPayload(app) {
     contacts: { default: buildContact(app) },
   }
   if (typeof app.firstNations === 'boolean') payload['nsp::FN'] = app.firstNations
+  if (app.firstNations === true) payload.printTemplates = { arInvoice: { id: FN_INVOICE_TEMPLATE } }
   return payload
 }
 
@@ -171,6 +175,7 @@ async function ensureSageCustomer(app, { client = createSageCustomerClient(), li
 
 module.exports = {
   CUSTOMER_TYPE,
+  FN_INVOICE_TEMPLATE,
   PAYMENT_TERM,
   buildCustomerPayload,
   createSageCustomerClient,

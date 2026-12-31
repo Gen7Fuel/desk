@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { format } from 'date-fns'
 import { Loader2 } from 'lucide-react'
+import type { PurchaseType, SaleTax, TaxContext } from '@/lib/ar-tax'
 import { can, getExternalToken } from '@/lib/permissions'
 import { apiFetch } from '@/lib/api'
 import { getSageToken, resolveSiteEntity } from '@/lib/sage-site'
@@ -11,6 +12,12 @@ import {
   matchesKardpollCustomer,
   matchesPurchaseOrderCustomer,
 } from '@/lib/ar-customer-match'
+import {
+  TAX_START_DATE,
+  splitSaleTax,
+  toSageTaxEntries,
+  totalTaxes,
+} from '@/lib/ar-tax'
 import { SitePicker } from '@/components/custom/SitePicker'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -34,7 +41,9 @@ import {
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
-export const Route = createFileRoute('/_appbar/_sidebar/hub/intacct/ar-entries')({
+export const Route = createFileRoute(
+  '/_appbar/_sidebar/hub/intacct/ar-entries',
+)({
   component: RouteComponent,
   beforeLoad: () => {
     if (typeof window !== 'undefined' && !can('hub.intacct', 'read')) {
@@ -48,11 +57,16 @@ const HUB = 'https://app.gen7fuel.com'
 interface SageCustomer {
   id: string
   name: string
+  'nsp::FN'?: boolean | null
+  'printTemplates.arInvoice.id'?: string | null
 }
 
 // ---------------------------------------------------------------------------
 // Date range + charges label
 // ---------------------------------------------------------------------------
+
+// The Intacct print template First Nations customers' invoices should use.
+const FN_INVOICE_TEMPLATE = 'AR Invoice - Gen7 LP NO TAX FLEET'
 
 function toDateStr(d: Date): string {
   const y = d.getFullYear()
@@ -148,6 +162,7 @@ interface PurchaseOrderRow {
   dateStr?: string
   stationName: string
   customerName: string
+  purchaseType?: PurchaseType
   poNumber: string
   quantity: number
   amount: number
@@ -208,6 +223,16 @@ async function fetchKardpollReports(
   return Array.isArray(data) ? (data as Array<KardpollReportDoc>) : []
 }
 
+async function fetchProvinces(): Promise<Map<string, string>> {
+  const res = await fetch(`${HUB}/api/locations`)
+  if (!res.ok) throw new Error('Failed to fetch locations')
+  const data = (await res.json()) as Array<{
+    stationName: string
+    province: string
+  }>
+  return new Map(data.map((l) => [l.stationName, l.province]))
+}
+
 async function searchCustomers(
   sageToken: string,
   q: string,
@@ -230,6 +255,8 @@ const INVOICE_GL_ACCOUNT = '40010'
 const INVOICE_LOCATION_ID = 'A210'
 const INVOICE_TERM_ID = 'Due on Receipt'
 const INVOICE_CUSTOMER_MESSAGE_ID = 'Payment'
+// Used by the station -> Gen7 LP invoice, which is never taxed. The customer
+// invoice picks its tax detail per line, see lib/ar-tax.
 // "Exempt Services Sale - CA" (key 74) per GET /objects/tax/tax-detail — same
 // GL account (40010) already uses this in the fuel-invoicing AR flow. GL
 // 40010 has no default tax mapping, so relying on a bare invoice-level
@@ -282,27 +309,26 @@ interface InvoiceLineSource {
   key: string
   source: 'PO' | 'Kardpoll'
   station: string
+  purchaseType?: PurchaseType
   memo: string
   amount: number
 }
 
 function buildInvoiceLines(
   sources: Array<InvoiceLineSource>,
+  taxContext: TaxContext,
 ): Array<InvoiceLine> {
-  return sources.map((source) => ({
-    txnAmount: (Number(source.amount) || 0).toFixed(2),
-    glAccount: { id: INVOICE_GL_ACCOUNT },
-    memo: source.memo,
-    dimensions: { location: { id: INVOICE_LOCATION_ID } },
-    taxEntries: [
-      {
-        baseTaxAmount: '0',
-        txnTaxAmount: '0',
-        taxRate: 0,
-        orderEntryTaxDetail: { key: INVOICE_TAX_DETAIL_KEY },
-      },
-    ],
-  }))
+  return sources.map((source) => {
+    // The sale amount includes tax; Intacct adds tax on top of txnAmount.
+    const { net, taxes } = splitSaleTax(source, taxContext)
+    return {
+      txnAmount: net.toFixed(2),
+      glAccount: { id: INVOICE_GL_ACCOUNT },
+      memo: source.memo,
+      dimensions: { location: { id: INVOICE_LOCATION_ID } },
+      taxEntries: toSageTaxEntries(taxes),
+    }
+  })
 }
 
 async function createInvoice(
@@ -312,6 +338,7 @@ async function createInvoice(
   referenceNumber: string,
   description: string,
   sources: Array<InvoiceLineSource>,
+  taxContext: TaxContext,
 ): Promise<{ id: string; key: string }> {
   const payload = {
     invoiceDate: range.endDate,
@@ -323,7 +350,7 @@ async function createInvoice(
     term: { id: INVOICE_TERM_ID },
     currency: { txnCurrency: 'CAD' },
     state: 'draft',
-    lines: buildInvoiceLines(sources),
+    lines: buildInvoiceLines(sources, taxContext),
   }
 
   const res = await apiFetch('/api/sage/invoice', {
@@ -831,13 +858,14 @@ function CustomerInvoicePanel({
   const error = ordersError || kardpollError
 
   const matchedPoLines: Array<InvoiceLineSource> = orders
-    .filter(
-      (order) => matchesPurchaseOrderCustomer(order.customerName, customer.name),
+    .filter((order) =>
+      matchesPurchaseOrderCustomer(order.customerName, customer.name),
     )
     .map((order) => ({
       key: order._id,
       source: 'PO',
       station: order.stationName,
+      purchaseType: order.purchaseType,
       memo: order.poNumber,
       amount: order.amount,
     }))
@@ -853,6 +881,8 @@ function CustomerInvoicePanel({
           key: `${doc._id}-${i}`,
           source: 'Kardpoll' as const,
           station: doc.site,
+          // Cardlock sales are always fuel.
+          purchaseType: 'fuel' as const,
           memo: row.card,
           amount: row.amount,
         })),
@@ -868,6 +898,45 @@ function CustomerInvoicePanel({
     0,
   )
   const total = poSubtotal + kardpollSubtotal
+
+  const isFirstNations = customer['nsp::FN'] === true
+  const taxStarted = range.startDate >= TAX_START_DATE
+  const needsProvinces = taxStarted && !isFirstNations
+  const { data: provinces, error: provincesError } = useQuery({
+    queryKey: ['hub-location-provinces'],
+    queryFn: fetchProvinces,
+    enabled: needsProvinces,
+  })
+  const taxContext: TaxContext = {
+    weekStartDate: range.startDate,
+    isFirstNations,
+    provinces: provinces ?? new Map(),
+  }
+  const taxReady = !needsProvinces || !!provinces
+
+  // Worked out for the preview so a sale that cannot be taxed blocks the button.
+  const lineTaxes = new Map<string, SaleTax>()
+  let taxError = provincesError ? 'Failed to load station provinces.' : ''
+  if (taxReady) {
+    try {
+      matchedLines.forEach((line) =>
+        lineTaxes.set(line.key, splitSaleTax(line, taxContext)),
+      )
+    } catch (err) {
+      taxError = err instanceof Error ? err.message : 'Failed to work out tax.'
+    }
+  }
+  const taxTotals = totalTaxes(Array.from(lineTaxes.values()))
+
+  function taxLabel(line: InvoiceLineSource): string {
+    const taxes = lineTaxes.get(line.key)?.taxes
+    if (!taxes) return '—'
+    return taxes
+      .map((t) =>
+        t.percent ? `${t.label} ${formatAmount(t.amount)}` : t.label,
+      )
+      .join(' + ')
+  }
 
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState('')
@@ -887,6 +956,7 @@ function CustomerInvoicePanel({
         referenceNumber,
         description,
         matchedLines,
+        taxContext,
       )
       setCreated(result)
 
@@ -957,7 +1027,9 @@ function CustomerInvoicePanel({
                     <TableHeader>
                       <TableRow>
                         <TableHead>PO #</TableHead>
+                        <TableHead>Station</TableHead>
                         <TableHead>Account</TableHead>
+                        <TableHead>Tax included</TableHead>
                         <TableHead>Amount</TableHead>
                       </TableRow>
                     </TableHeader>
@@ -968,7 +1040,13 @@ function CustomerInvoicePanel({
                             {line.memo}
                           </TableCell>
                           <TableCell className="text-sm">
+                            {line.station}
+                          </TableCell>
+                          <TableCell className="text-sm">
                             {INVOICE_GL_ACCOUNT}
+                          </TableCell>
+                          <TableCell className="text-sm">
+                            {taxLabel(line)}
                           </TableCell>
                           <TableCell className="text-sm">
                             {formatAmount(line.amount)}
@@ -978,7 +1056,7 @@ function CustomerInvoicePanel({
                     </TableBody>
                     <TableFooter>
                       <TableRow>
-                        <TableCell colSpan={2}>Subtotal</TableCell>
+                        <TableCell colSpan={4}>Subtotal</TableCell>
                         <TableCell>{formatAmount(poSubtotal)}</TableCell>
                       </TableRow>
                     </TableFooter>
@@ -993,7 +1071,9 @@ function CustomerInvoicePanel({
                     <TableHeader>
                       <TableRow>
                         <TableHead>Card</TableHead>
+                        <TableHead>Station</TableHead>
                         <TableHead>Account</TableHead>
+                        <TableHead>Tax included</TableHead>
                         <TableHead>Amount</TableHead>
                       </TableRow>
                     </TableHeader>
@@ -1004,7 +1084,13 @@ function CustomerInvoicePanel({
                             {line.memo}
                           </TableCell>
                           <TableCell className="text-sm">
+                            {line.station}
+                          </TableCell>
+                          <TableCell className="text-sm">
                             {INVOICE_GL_ACCOUNT}
+                          </TableCell>
+                          <TableCell className="text-sm">
+                            {taxLabel(line)}
                           </TableCell>
                           <TableCell className="text-sm">
                             {formatAmount(line.amount)}
@@ -1014,7 +1100,7 @@ function CustomerInvoicePanel({
                     </TableBody>
                     <TableFooter>
                       <TableRow>
-                        <TableCell colSpan={2}>Subtotal</TableCell>
+                        <TableCell colSpan={4}>Subtotal</TableCell>
                         <TableCell>{formatAmount(kardpollSubtotal)}</TableCell>
                       </TableRow>
                     </TableFooter>
@@ -1025,12 +1111,42 @@ function CustomerInvoicePanel({
               <p className="text-sm font-medium">
                 Grand Total: {formatAmount(total)}
               </p>
+              {taxTotals.map((tax) => (
+                <p key={tax.key} className="text-sm text-muted-foreground">
+                  Includes {tax.label} ({tax.percent}%):{' '}
+                  {formatAmount(tax.amount)}
+                </p>
+              ))}
+              <p className="text-sm text-muted-foreground">
+                {!taxStarted
+                  ? 'No tax: tax starts with the week of December 28, 2026.'
+                  : isFirstNations
+                    ? 'No tax: Intacct marks this customer as First Nations.'
+                    : 'Taxed: Intacct does not mark this customer as First Nations.'}
+              </p>
+              {isFirstNations &&
+                customer['printTemplates.arInvoice.id'] !==
+                  FN_INVOICE_TEMPLATE && (
+                  <p className="text-sm text-amber-600">
+                    Set this customer&apos;s invoice print template in Intacct
+                    to &quot;{FN_INVOICE_TEMPLATE}&quot; before printing.
+                  </p>
+                )}
+              {taxError && (
+                <p className="text-sm text-destructive">{taxError}</p>
+              )}
             </div>
           )}
 
           <Button
             size="sm"
-            disabled={matchedLines.length === 0 || creating || !!created}
+            disabled={
+              matchedLines.length === 0 ||
+              !taxReady ||
+              !!taxError ||
+              creating ||
+              !!created
+            }
             onClick={() => void handleCreateInvoice()}
           >
             {creating ? 'Creating…' : 'Create Invoice (Draft)'}

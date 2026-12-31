@@ -77,6 +77,15 @@ describe('buildCustomerPayload', () => {
     expect(buildCustomerPayload({ ...APP, firstNations: null })).not.toHaveProperty('nsp::FN')
   })
 
+  it('selects the no-tax invoice template for First Nations customers only', () => {
+    expect(buildCustomerPayload(APP).printTemplates).toEqual({
+      arInvoice: { id: 'AR Invoice - Gen7 LP NO TAX FLEET' },
+    })
+    for (const firstNations of [false, null]) {
+      expect(buildCustomerPayload({ ...APP, firstNations })).not.toHaveProperty('printTemplates')
+    }
+  })
+
   it('omits empty contact fields rather than sending blanks', () => {
     const p = buildCustomerPayload({ ...APP, phone: '' })
     expect(p.contacts.default).not.toHaveProperty('phone1')
