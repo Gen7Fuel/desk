@@ -233,6 +233,49 @@ export async function createBill(
   return data['ia::result'].key
 }
 
+// ─── Invoice reference ───────────────────────────────────────────────────────
+
+/**
+ * The AR invoice's reference. The BookWorks number comes first so the entry can
+ * be found in Intacct from the PDF, which its own invoice number does not show.
+ */
+export function invoiceReference(fields: ExtractedFields, siteName: string) {
+  const bolRef = `BOL#${fields.manifest ?? 'Unknown'}-${siteName}`
+  const bookworksNumber = fields.invoiceNumber?.trim() ?? ''
+  return {
+    bolRef,
+    bookworksNumber,
+    referenceNumber: bookworksNumber
+      ? `BW#${bookworksNumber} ${bolRef}`
+      : bolRef,
+  }
+}
+
+/** Throws if this BookWorks invoice already has an AR invoice in Intacct. */
+export async function assertNotInvoiced(
+  fields: ExtractedFields,
+  siteName: string,
+  sageToken: string,
+  entityId: SageEntityId,
+): Promise<void> {
+  const { bolRef, bookworksNumber } = invoiceReference(fields, siteName)
+  const params = new URLSearchParams({ reference: bolRef, bookworksNumber })
+  const res = await apiFetch(`/api/sage/invoice-lookup?${params}`, {
+    headers: { 'X-Sage-Token': sageToken, 'X-Sage-Entity': entityId },
+  })
+  if (!res.ok)
+    throw new Error(
+      'Could not check Intacct for an existing invoice, so nothing was created.',
+    )
+  const { invoice } = (await res.json()) as {
+    invoice: { key: string; invoiceNumber: string; state: string } | null
+  }
+  if (invoice)
+    throw new Error(
+      `Already in Intacct as invoice ${invoice.invoiceNumber || invoice.key}${invoice.state ? ` (${invoice.state})` : ''}. Nothing was created.`,
+    )
+}
+
 // ─── Step 3 ──────────────────────────────────────────────────────────────────
 
 const CUSTOMER_ID_MAP: Record<string, string> = {
@@ -322,8 +365,7 @@ export async function createInvoice(
   const manifest = fields.manifest ?? 'Unknown'
   const { siteName, customerId } =
     customer ?? resolveInvoiceCustomer(fields.shipTo)
-  const bolRef = `BOL#${manifest}-${siteName}`
-  const referenceNumber = bolRef
+  const { bolRef, referenceNumber } = invoiceReference(fields, siteName)
   const invoiceDate = toISODate(fields.billDate)
   const termDays = parseDueDays(fields.terms)
   const dueDate = addDays(invoiceDate, termDays)
@@ -389,7 +431,15 @@ export async function createInvoice(
     memo: `Total Freight Charges on ${bolRef}`,
   }
 
+  // Production numbers AR invoices itself. The test entity rejects one without
+  // a number; the time suffix keeps it unique if a draft is deleted and redone.
+  const testNumber =
+    entityId === 'T010'
+      ? `TEST-${fields.invoiceNumber || manifest}-${Date.now().toString(36)}`
+      : null
+
   const body = {
+    ...(testNumber ? { invoiceNumber: testNumber } : {}),
     customer: { id: customerId },
     referenceNumber,
     description: referenceNumber,
