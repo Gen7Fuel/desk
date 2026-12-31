@@ -152,8 +152,8 @@ router.post('/bill', allow(INVOICING_SUBMIT, INTACCT, PAYABLES), async (req, res
 /**
  * GET /sage/invoice-lookup?bookworksNumber=...&reference=...
  * Finds an AR invoice already made from a BookWorks invoice, so that the same
- * PDF is not billed twice. New invoices carry "BW#<number> " at the start of
- * their reference; older ones are recognised by their exact BOL reference.
+ * PDF is not billed twice. The reference is "BW#<number>" (new process) or
+ * starts with "BW#<number> "; older ones are recognised by their BOL reference.
  * Returns { invoice: { key, invoiceNumber, state } } or { invoice: null }.
  * Expects the Sage access token in the X-Sage-Token request header.
  * Optionally reads X-Sage-Entity for the entity ID; falls back to LOCATION_ID.
@@ -172,8 +172,11 @@ router.get('/invoice-lookup', allow(INVOICING_SUBMIT), async (req, res) => {
     }
 
     const filters = [{ $eq: { referenceNumber: reference } }]
-    // The trailing space keeps BW#549 from matching BW#5490.
-    if (bookworksNumber) filters.push({ $contains: { referenceNumber: `BW#${bookworksNumber} ` } })
+    // Exact, or followed by a space, so BW#549 does not match BW#5490.
+    if (bookworksNumber) {
+      filters.push({ $eq: { referenceNumber: `BW#${bookworksNumber}` } })
+      filters.push({ $contains: { referenceNumber: `BW#${bookworksNumber} ` } })
+    }
 
     const response = await fetch(`${SAGE_BASE}services/core/query`, {
       method: 'POST',
@@ -187,7 +190,7 @@ router.get('/invoice-lookup', allow(INVOICING_SUBMIT), async (req, res) => {
         fields: ['key', 'invoiceNumber', 'state'],
         filters,
         // Intacct rejects an expression for a single filter.
-        ...(filters.length === 2 ? { filterExpression: '1 or 2' } : {}),
+        ...(filters.length > 1 ? { filterExpression: filters.map((_, i) => i + 1).join(' or ') } : {}),
         size: 1,
       }),
     })
