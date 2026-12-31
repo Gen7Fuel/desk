@@ -703,7 +703,8 @@ router.get('/customers', allow(INTACCT), async (req, res) => {
       },
       body: JSON.stringify({
         object: 'accounts-receivable/customer',
-        fields: ['id', 'name'],
+        // nsp::FN marks First Nations customers, who are sales tax exempt.
+        fields: ['id', 'name', 'nsp::FN', 'printTemplates.arInvoice.id'],
         filters: [{ '$contains': { name: q } }],
         filterParameters: { caseSensitiveComparison: false },
         orderBy: [{ id: 'asc' }],
