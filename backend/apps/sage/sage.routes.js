@@ -150,6 +150,63 @@ router.post('/bill', allow(INVOICING_SUBMIT, INTACCT, PAYABLES), async (req, res
 })
 
 /**
+ * GET /sage/invoice-lookup?bookworksNumber=...&reference=...
+ * Finds an AR invoice already made from a BookWorks invoice, so that the same
+ * PDF is not billed twice. New invoices carry "BW#<number> " at the start of
+ * their reference; older ones are recognised by their exact BOL reference.
+ * Returns { invoice: { key, invoiceNumber, state } } or { invoice: null }.
+ * Expects the Sage access token in the X-Sage-Token request header.
+ * Optionally reads X-Sage-Entity for the entity ID; falls back to LOCATION_ID.
+ */
+router.get('/invoice-lookup', allow(INVOICING_SUBMIT), async (req, res) => {
+  try {
+    const sageToken = req.headers['x-sage-token']
+    if (!sageToken) {
+      return res.status(400).json({ message: 'Missing X-Sage-Token header.' })
+    }
+    const text = (v) => (typeof v === 'string' ? v.trim() : '')
+    const bookworksNumber = text(req.query.bookworksNumber)
+    const reference = text(req.query.reference)
+    if (!reference || (bookworksNumber && !/^[A-Za-z0-9-]+$/.test(bookworksNumber))) {
+      return res.status(400).json({ message: 'A reference and a valid BookWorks number are required.' })
+    }
+
+    const filters = [{ $eq: { referenceNumber: reference } }]
+    // The trailing space keeps BW#549 from matching BW#5490.
+    if (bookworksNumber) filters.push({ $contains: { referenceNumber: `BW#${bookworksNumber} ` } })
+
+    const response = await fetch(`${SAGE_BASE}services/core/query`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${sageToken}`,
+        'Content-Type': 'application/json',
+        'X-IA-API-Param-Entity': req.headers['x-sage-entity'] || LOCATION_ID,
+      },
+      body: JSON.stringify({
+        object: 'accounts-receivable/invoice',
+        fields: ['key', 'invoiceNumber', 'state'],
+        filters,
+        // Intacct rejects an expression for a single filter.
+        ...(filters.length === 2 ? { filterExpression: '1 or 2' } : {}),
+        size: 1,
+      }),
+    })
+    const data = await response.json().catch(() => null)
+    if (!response.ok) {
+      console.error('[sage/invoice-lookup] Sage error:', response.status, JSON.stringify(data, null, 2))
+      return res.status(response.status).json(data ?? { message: `Sage returned ${response.status}` })
+    }
+    const found = data?.['ia::result']?.[0]
+    return res.json({
+      invoice: found ? { key: String(found.key), invoiceNumber: found.invoiceNumber ?? '', state: found.state ?? '' } : null,
+    })
+  } catch (err) {
+    console.error('[sage/invoice-lookup] error:', err)
+    return res.status(500).json({ message: 'Sage invoice lookup failed.' })
+  }
+})
+
+/**
  * GET /sage/bill-lookup?billNumber=...&billNumber=...&vendorId=...&glAccount=...&txnAmount=...
  * Finds an existing AP bill for a supplier whose invoice number is one of the
  * given numbers AND that has a line on glAccount for exactly txnAmount, so a

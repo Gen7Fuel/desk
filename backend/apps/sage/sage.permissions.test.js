@@ -30,7 +30,7 @@ beforeEach(() => vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('off
 afterEach(() => vi.unstubAllGlobals())
 
 it('refuses every Sage and Projects route to a signed-in user with no permissions', async () => {
-  expect(routes.length).toBe(27)
+  expect(routes.length).toBe(28)
   for (const [method, path] of routes) {
     const response = await call([method, path.replace(/:\w+/g, 'x')], bearer())
     expect([method, path, response.status]).toEqual([method, path, 403])

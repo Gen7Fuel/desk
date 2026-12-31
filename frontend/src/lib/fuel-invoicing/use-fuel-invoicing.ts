@@ -5,6 +5,7 @@ import { buildFilename } from './filename'
 import { fetchFuelInvoiceCustomerMappings } from './customer-mappings-api'
 import {
   SAGE_ENTITIES,
+  assertNotInvoiced,
   createAttachment,
   createBill,
   createInvoice,
@@ -66,6 +67,9 @@ export function useFuelInvoicing(sageToken: string) {
       if (includeLitres) validateDeliveredLitres(fields)
       const mappings = await fetchFuelInvoiceCustomerMappings()
       const customer = resolveInvoiceCustomer(fields.shipTo, mappings)
+
+      // Before any write, so a repeat leaves nothing behind in Intacct.
+      await assertNotInvoiced(fields, customer.siteName, sageToken, entityId)
 
       // ── Step 1: create attachment in Sage Intacct ──────────────────────────
       const attachmentKey = await createAttachment(

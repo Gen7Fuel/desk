@@ -138,3 +138,45 @@ describe('AR invoice Litres', () => {
     )
   })
 })
+
+describe('AR invoice number', () => {
+  const sent = async (entityId: 'A210' | 'T010') => {
+    vi.mocked(apiFetch).mockClear()
+    await createInvoice(
+      fuelInvoice({ shipTo: 'Oliver Gen7 LP', invoiceNumber: '5490' }),
+      'attachment',
+      'token',
+      { entityId },
+    )
+    return JSON.parse(String(vi.mocked(apiFetch).mock.calls[0][1]?.body))
+  }
+
+  it('is sent to the test entity, which does not number invoices', async () => {
+    expect((await sent('T010')).invoiceNumber).toMatch(/^TEST-5490-\w+$/)
+  })
+
+  it('is left to Intacct in production', async () => {
+    expect(await sent('A210')).not.toHaveProperty('invoiceNumber')
+  })
+})
+
+describe('AR invoice reference', () => {
+  it('starts with the BookWorks number so the entry can be found', async () => {
+    vi.mocked(apiFetch).mockClear()
+    await createInvoice(
+      fuelInvoice({
+        shipTo: 'Oliver Gen7 LP',
+        invoiceNumber: '5490',
+        manifest: '700805',
+      }),
+      'attachment',
+      'token',
+    )
+    const body = JSON.parse(String(vi.mocked(apiFetch).mock.calls[0][1]?.body))
+    expect(body.referenceNumber).toBe('BW#5490 BOL#700805-Oliver Gen7 LP')
+    expect(body.description).toBe(body.referenceNumber)
+    expect(body.lines.at(-1).memo).toBe(
+      'Total Freight Charges on BOL#700805-Oliver Gen7 LP',
+    )
+  })
+})

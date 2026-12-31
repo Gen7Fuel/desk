@@ -52,6 +52,12 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+// Every request except the read-only check for an existing invoice.
+const writes = () =>
+  vi
+    .mocked(apiFetch)
+    .mock.calls.filter(([path]) => !path.includes('invoice-lookup'))
+
 async function upload() {
   const file = new File(['test'], 'invoice.pdf', { type: 'application/pdf' })
   Object.defineProperty(file, 'arrayBuffer', {
@@ -87,12 +93,14 @@ describe('fuel invoicing submission', () => {
       fireEvent.click(screen.getByRole('button', { name: /^Submit to/ }))
       await waitFor(() => expect(screen.queryByText('invoice.pdf')).toBeNull())
 
-      const calls = vi.mocked(apiFetch).mock.calls
+      const calls = writes()
       expect(JSON.parse(String(calls[1][1]?.body))).toMatchObject({
         referenceNumber: 'BOL # test-bol - New Site Gen7',
       })
       expect(JSON.parse(String(calls[2][1]?.body))).toMatchObject({
-        referenceNumber: 'BOL#test-bol-New Site Gen7',
+        referenceNumber: expect.stringMatching(
+          /^BW#\S+ BOL#test-bol-New Site Gen7$/,
+        ),
         customer: { id: customerId },
       })
     }
@@ -178,8 +186,8 @@ describe('fuel invoicing Litres switch', () => {
       await upload()
       fireEvent.click(screen.getByRole('button', { name: /^Submit to/ }))
       await waitFor(() => expect(screen.queryByText('invoice.pdf')).toBeNull())
-      expect(apiFetch).toHaveBeenCalledTimes(3)
-      const calls = vi.mocked(apiFetch).mock.calls
+      expect(writes()).toHaveLength(3)
+      const calls = writes()
       expect(calls.map(([url]) => url)).toEqual([
         '/api/sage/attachment',
         '/api/sage/bill',
@@ -279,7 +287,7 @@ describe('fuel invoicing Intacct entity', () => {
 })
 
 describe('fuel invoicing new process switch', () => {
-  const calls = () => vi.mocked(apiFetch).mock.calls
+  const calls = writes
   const attachmentName = () =>
     JSON.parse(
       String(
@@ -304,5 +312,38 @@ describe('fuel invoicing new process switch', () => {
       ['attachment', ...objects].map((object) => `/api/sage/${object}`),
     )
     expect(attachmentName()).toMatch(name)
+  })
+})
+
+describe('fuel invoicing repeat check', () => {
+  const reply = (body: object, ok = true) =>
+    ({ ok, json: () => Promise.resolve(body) }) as Response
+
+  async function submit(lookup: Response) {
+    vi.mocked(extractFieldsFromRects).mockResolvedValue(
+      fuelInvoice({ shipTo: 'Oliver Gen7 LP' }),
+    )
+    vi.mocked(apiFetch).mockImplementation((path) =>
+      Promise.resolve(
+        path.startsWith('/api/sage/invoice-lookup')
+          ? lookup
+          : reply({ 'ia::result': { key: 'test-key' } }),
+      ),
+    )
+    render(<Page />)
+    await upload()
+    fireEvent.click(screen.getByRole('button', { name: /^Submit to/ }))
+  }
+
+  it.each([
+    [
+      reply({ invoice: { key: '1', invoiceNumber: 'A1', state: 'posted' } }),
+      /Already in Intacct as invoice A1 \(posted\)/,
+    ],
+    [reply({}, false), /Could not check Intacct/],
+  ])('writes nothing when the check fails', async (lookup, message) => {
+    await submit(lookup)
+    await screen.findByText(message)
+    expect(apiFetch).toHaveBeenCalledTimes(1)
   })
 })
