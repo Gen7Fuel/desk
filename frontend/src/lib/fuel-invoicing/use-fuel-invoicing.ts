@@ -95,6 +95,7 @@ export function useFuelInvoicing(sageToken: string) {
         includeLitres,
         customer,
         entityId,
+        newProcess,
       })
       void invoiceKey
 

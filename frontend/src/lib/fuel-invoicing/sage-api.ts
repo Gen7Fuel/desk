@@ -355,17 +355,27 @@ export async function createInvoice(
     includeLitres = false,
     customer,
     entityId = PRODUCTION_ENTITY_ID,
+    newProcess = false,
   }: {
     includeLitres?: boolean
     customer?: InvoiceCustomer
     entityId?: SageEntityId
+    newProcess?: boolean
   } = {},
 ): Promise<string> {
   if (includeLitres) validateDeliveredLitres(fields)
   const manifest = fields.manifest ?? 'Unknown'
   const { siteName, customerId } =
     customer ?? resolveInvoiceCustomer(fields.shipTo)
-  const { bolRef, referenceNumber } = invoiceReference(fields, siteName)
+  const {
+    bolRef,
+    bookworksNumber,
+    referenceNumber: description,
+  } = invoiceReference(fields, siteName)
+  // The new process shows only the BookWorks number in the reference field;
+  // the BOL details stay in the description.
+  const referenceNumber =
+    newProcess && bookworksNumber ? `BW#${bookworksNumber}` : description
   const invoiceDate = toISODate(fields.billDate)
   const termDays = parseDueDays(fields.terms)
   const dueDate = addDays(invoiceDate, termDays)
@@ -442,7 +452,7 @@ export async function createInvoice(
     ...(testNumber ? { invoiceNumber: testNumber } : {}),
     customer: { id: customerId },
     referenceNumber,
-    description: referenceNumber,
+    description,
     term: { id: '5 Days' },
     invoiceDate,
     dueDate,
