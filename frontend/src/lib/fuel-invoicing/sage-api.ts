@@ -370,12 +370,12 @@ export async function createInvoice(
   const {
     bolRef,
     bookworksNumber,
-    referenceNumber: description,
+    referenceNumber: fullReference,
   } = invoiceReference(fields, siteName)
-  // The new process shows only the BookWorks number in the reference field;
-  // the BOL details stay in the description.
+  // The new process puts only the BookWorks number in the reference field; the
+  // description keeps the BOL details.
   const referenceNumber =
-    newProcess && bookworksNumber ? `BW#${bookworksNumber}` : description
+    newProcess && bookworksNumber ? bookworksNumber : fullReference
   const invoiceDate = toISODate(fields.billDate)
   const termDays = parseDueDays(fields.terms)
   const dueDate = addDays(invoiceDate, termDays)
@@ -452,7 +452,7 @@ export async function createInvoice(
     ...(testNumber ? { invoiceNumber: testNumber } : {}),
     customer: { id: customerId },
     referenceNumber,
-    description,
+    description: fullReference,
     term: { id: '5 Days' },
     invoiceDate,
     dueDate,
