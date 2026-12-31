@@ -2,6 +2,8 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useRef } from 'react'
 import { FileText, Loader2, UploadCloud } from 'lucide-react'
 import { useFuelInvoicing } from '../../../lib/fuel-invoicing/use-fuel-invoicing'
+import { SAGE_ENTITIES } from '../../../lib/fuel-invoicing/sage-api'
+import type { SageEntityId } from '../../../lib/fuel-invoicing/sage-api'
 import type {
   ExtractedFields,
   TableEntry,
@@ -122,6 +124,10 @@ function RouteComponent() {
     submitMsg,
     includeLitres,
     setIncludeLitres,
+    entityId,
+    setEntityId,
+    newProcess,
+    setNewProcess,
     handleSubmitToAzure,
     handleInputChange,
     handleDrop,
@@ -139,13 +145,64 @@ function RouteComponent() {
     <div className="flex h-full flex-col gap-6 overflow-auto p-6">
       <div>
         <h2 className="text-2xl font-semibold">
-          Upload and Submit NSP Invoice
+          Upload and Submit {newProcess ? 'Gen7 LP' : 'NSP'} Invoice
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Upload a fuel invoice PDF to extract fields and submit to Sage
           Intacct.
         </p>
       </div>
+
+      {canCreate && (
+        <div className="flex flex-wrap items-center gap-3">
+          <label htmlFor="sage-entity" className="text-sm font-medium">
+            Post to
+          </label>
+          <select
+            id="sage-entity"
+            className="h-9 rounded-md border bg-background px-2 text-sm"
+            value={entityId}
+            disabled={submitting}
+            onChange={(e) => setEntityId(e.target.value as SageEntityId)}
+          >
+            {Object.entries(SAGE_ENTITIES).map(([id, label]) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+          {entityId === 'T010' && (
+            <span className="text-sm font-medium text-amber-600">
+              Test mode: nothing is posted to production.
+            </span>
+          )}
+        </div>
+      )}
+
+      {canCreate && (
+        <div className="flex items-center gap-3">
+          <Switch
+            id="new-process"
+            checked={newProcess}
+            onCheckedChange={setNewProcess}
+            disabled={submitting}
+            aria-describedby="new-process-description"
+          />
+          <div>
+            <label htmlFor="new-process" className="text-sm font-medium">
+              New process (Gen7 LP invoices the site)
+            </label>
+            <p
+              id="new-process-description"
+              className="text-sm text-muted-foreground"
+            >
+              {newProcess
+                ? 'Creates only the AR invoice to the site. No NSP bill.'
+                : 'Creates the NSP bill and the AR invoice to the site.'}
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Drop zone */}
       {canCreate ? (
@@ -237,7 +294,7 @@ function RouteComponent() {
                 Submitting…
               </>
             ) : (
-              'Submit'
+              `Submit to ${SAGE_ENTITIES[entityId]}`
             )}
           </Button>
           {submitMsg && (
@@ -245,6 +302,8 @@ function RouteComponent() {
           )}
         </div>
       )}
+      {/* The file clears after a successful submit, so confirm it here. */}
+      {!file && submitMsg && <p className="text-sm">{submitMsg}</p>}
 
       {fields && (
         <div style={{ width: '100%', maxWidth: 960 }}>

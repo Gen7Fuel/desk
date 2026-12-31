@@ -4,12 +4,14 @@ import { extractFieldsFromRects } from './pdf-extractor'
 import { buildFilename } from './filename'
 import { fetchFuelInvoiceCustomerMappings } from './customer-mappings-api'
 import {
+  SAGE_ENTITIES,
   createAttachment,
   createBill,
   createInvoice,
   resolveInvoiceCustomer,
 } from './sage-api'
 import { validateDeliveredLitres } from './litres'
+import type { SageEntityId } from './sage-api'
 import type { ExtractedFields } from './types'
 
 export function useFuelInvoicing(sageToken: string) {
@@ -21,6 +23,10 @@ export function useFuelInvoicing(sageToken: string) {
   const [submitting, setSubmitting] = useState(false)
   const [submitMsg, setSubmitMsg] = useState<string | null>(null)
   const [includeLitres, setIncludeLitres] = useState(false)
+  const [entityId, setEntityId] = useState<SageEntityId>('A210')
+  // Off: NSP bill to Gen7 LP plus the invoice to the site.
+  // On: only the Gen7 LP invoice to the site, as NSP is no longer involved.
+  const [newProcess, setNewProcess] = useState(false)
 
   const handleFileUpload = async (uploadedFile: File) => {
     setFields(null)
@@ -50,7 +56,7 @@ export function useFuelInvoicing(sageToken: string) {
     setSubmitting(true)
     setSubmitMsg(null)
     try {
-      const filename = buildFilename(fields)
+      const filename = buildFilename(fields, newProcess)
       const extension = file.name.includes('.')
         ? file.name.split('.').pop()!
         : 'pdf'
@@ -69,19 +75,22 @@ export function useFuelInvoicing(sageToken: string) {
         sageToken,
       )
 
-      // ── Step 2: create accounts-payable bill ───────────────────────────────
-      const billKey = await createBill(
-        fields,
-        attachmentKey,
-        sageToken,
-        customer.siteName,
-      )
-      void billKey
+      // ── Step 2: create accounts-payable bill (old process only) ────────────
+      if (!newProcess) {
+        await createBill(
+          fields,
+          attachmentKey,
+          sageToken,
+          customer.siteName,
+          entityId,
+        )
+      }
 
       // ── Step 3: create accounts-receivable invoice ───────────────────────
       const invoiceKey = await createInvoice(fields, attachmentKey, sageToken, {
         includeLitres,
         customer,
+        entityId,
       })
       void invoiceKey
 
@@ -90,13 +99,15 @@ export function useFuelInvoicing(sageToken: string) {
         action: 'create',
         entityId: fields.invoiceNumber ?? file.name,
         entitySnapshot: {
+          intacctEntity: entityId,
+          process: newProcess ? 'new' : 'old',
           invoiceNumber: fields.invoiceNumber,
           billDate: fields.billDate,
           customer: fields.customer,
           totalInvoiceToRemit: fields.totalInvoiceToRemit,
         },
       })
-      setSubmitMsg('Submitted successfully.')
+      setSubmitMsg(`Submitted to ${SAGE_ENTITIES[entityId]} successfully.`)
       setFile(null)
       setBase64(null)
       setFields(null)
@@ -154,6 +165,10 @@ export function useFuelInvoicing(sageToken: string) {
     submitMsg,
     includeLitres,
     setIncludeLitres,
+    entityId,
+    setEntityId,
+    newProcess,
+    setNewProcess,
     handleSubmitToAzure,
     handleInputChange,
     handleDrop,

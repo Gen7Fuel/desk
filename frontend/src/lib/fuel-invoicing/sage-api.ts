@@ -18,6 +18,15 @@ interface SageResult {
   }
 }
 
+// ─── Intacct entity ──────────────────────────────────────────────────────────
+
+export const SAGE_ENTITIES = {
+  A210: 'Production (A210)',
+  T010: 'Test (T010)',
+} as const
+export type SageEntityId = keyof typeof SAGE_ENTITIES
+const PRODUCTION_ENTITY_ID: SageEntityId = 'A210'
+
 // ─── Shared helpers ───────────────────────────────────────────────────────────
 
 /** Strips currency symbols / commas and parses to a number. Returns 0 on failure. */
@@ -133,6 +142,7 @@ export async function createBill(
   attachmentKey: string,
   sageToken: string,
   siteName = parseShipToSiteName(fields.shipTo),
+  entityId: SageEntityId = PRODUCTION_ENTITY_ID,
 ): Promise<string> {
   const manifest = fields.manifest ?? 'Unknown'
   const referenceNumber = `BOL # ${manifest} - ${siteName}`
@@ -155,7 +165,7 @@ export async function createBill(
 
   const sharedLineDimensions = {
     dimensions: {
-      location: { id: LOCATION_ID },
+      location: { id: entityId },
       vendor: { id: 'V00674' },
     },
     memo: referenceNumber,
@@ -206,6 +216,7 @@ export async function createBill(
   console.log('[sage] AP bill request body:', body)
   const res = await apiFetch('/api/sage/bill', {
     method: 'POST',
+    headers: { 'X-Sage-Entity': entityId },
     body: JSON.stringify({ ...body, sageToken }),
   })
 
@@ -223,8 +234,6 @@ export async function createBill(
 }
 
 // ─── Step 3 ──────────────────────────────────────────────────────────────────
-
-const LOCATION_ID = 'A210'
 
 const CUSTOMER_ID_MAP: Record<string, string> = {
   'Nipissing Gen7 LP': 'C00139',
@@ -302,7 +311,12 @@ export async function createInvoice(
   {
     includeLitres = false,
     customer,
-  }: { includeLitres?: boolean; customer?: InvoiceCustomer } = {},
+    entityId = PRODUCTION_ENTITY_ID,
+  }: {
+    includeLitres?: boolean
+    customer?: InvoiceCustomer
+    entityId?: SageEntityId
+  } = {},
 ): Promise<string> {
   if (includeLitres) validateDeliveredLitres(fields)
   const manifest = fields.manifest ?? 'Unknown'
@@ -325,7 +339,7 @@ export async function createInvoice(
 
   const sharedLineFields = {
     dimensions: {
-      location: { id: LOCATION_ID },
+      location: { id: entityId },
       customer: { id: customerId },
     },
     taxEntries: invoiceTaxEntry,
@@ -398,6 +412,7 @@ export async function createInvoice(
   console.log('[sage] AR invoice request body:', body)
   const res = await apiFetch('/api/sage/invoice', {
     method: 'POST',
+    headers: { 'X-Sage-Entity': entityId },
     body: JSON.stringify({ ...body, sageToken }),
   })
 
