@@ -180,3 +180,22 @@ describe('AR invoice reference', () => {
     )
   })
 })
+
+describe('AR invoice reference in the new process', () => {
+  it('is only the BookWorks number, with the BOL kept in the description', async () => {
+    vi.mocked(apiFetch).mockClear()
+    await createInvoice(
+      fuelInvoice({
+        shipTo: 'Oliver Gen7 LP',
+        invoiceNumber: '5517',
+        manifest: '128473',
+      }),
+      'attachment',
+      'token',
+      { newProcess: true },
+    )
+    const body = JSON.parse(String(vi.mocked(apiFetch).mock.calls[0][1]?.body))
+    expect(body.referenceNumber).toBe('BW#5517')
+    expect(body.description).toBe('BW#5517 BOL#128473-Oliver Gen7 LP')
+  })
+})
