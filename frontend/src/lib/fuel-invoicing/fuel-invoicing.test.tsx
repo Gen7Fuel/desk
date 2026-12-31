@@ -84,7 +84,7 @@ describe('fuel invoicing submission', () => {
     for (const customerId of ['C90002', 'C90003']) {
       vi.mocked(apiFetch).mockClear()
       await upload()
-      fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+      fireEvent.click(screen.getByRole('button', { name: /^Submit to/ }))
       await waitFor(() => expect(screen.queryByText('invoice.pdf')).toBeNull())
 
       const calls = vi.mocked(apiFetch).mock.calls
@@ -116,7 +116,7 @@ describe('fuel invoicing submission', () => {
     )
     render(<Page />)
     await upload()
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Submit to/ }))
     await screen.findByText(
       'Unknown customer for Ship To: "Unmapped Gen7 123 Example Road"',
     )
@@ -131,7 +131,7 @@ describe('fuel invoicing submission', () => {
     hubFetch.mockResolvedValueOnce(new Response(null, { status }))
     render(<Page />)
     await upload()
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Submit to/ }))
     await screen.findByText(message)
     expect(apiFetch).not.toHaveBeenCalled()
   })
@@ -145,7 +145,7 @@ describe('fuel invoicing submission', () => {
     )
     render(<Page />)
     await upload()
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Submit to/ }))
     await screen.findByText(/Multiple customer mappings for Ship To/)
     expect(apiFetch).not.toHaveBeenCalled()
   })
@@ -162,18 +162,21 @@ describe('fuel invoicing Litres switch', () => {
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     view.unmount()
     render(<Page />)
-    expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe(
-      'false',
-    )
+    expect(
+      screen
+        .getByRole('switch', { name: /Include Litres/ })
+        .getAttribute('aria-checked'),
+    ).toBe('false')
   })
 
   it.each([false, true])(
     'submits the selected mode (%s) and clears the file successfully',
     async (enabled) => {
       render(<Page />)
-      if (enabled) fireEvent.click(screen.getByRole('switch'))
+      if (enabled)
+        fireEvent.click(screen.getByRole('switch', { name: /Include Litres/ }))
       await upload()
-      fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+      fireEvent.click(screen.getByRole('button', { name: /^Submit to/ }))
       await waitFor(() => expect(screen.queryByText('invoice.pdf')).toBeNull())
       expect(apiFetch).toHaveBeenCalledTimes(3)
       const calls = vi.mocked(apiFetch).mock.calls
@@ -196,9 +199,9 @@ describe('fuel invoicing Litres switch', () => {
       }),
     )
     render(<Page />)
-    fireEvent.click(screen.getByRole('switch'))
+    fireEvent.click(screen.getByRole('switch', { name: /Include Litres/ }))
     await upload()
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Submit to/ }))
     await screen.findByText(/Invalid Qty Delivered for Regular Gas/)
     expect(apiFetch).not.toHaveBeenCalled()
   })
@@ -213,8 +216,11 @@ describe('fuel invoicing Litres switch', () => {
     )
     render(<Page />)
     await upload()
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
-    expect(screen.getByRole<HTMLButtonElement>('switch').disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: /^Submit to/ }))
+    expect(
+      screen.getByRole<HTMLButtonElement>('switch', { name: /Include Litres/ })
+        .disabled,
+    ).toBe(true)
     await waitFor(() => expect(apiFetch).toHaveBeenCalled())
     act(() =>
       finish({
@@ -224,9 +230,79 @@ describe('fuel invoicing Litres switch', () => {
       } as Response),
     )
     await waitFor(() =>
-      expect(screen.getByRole<HTMLButtonElement>('switch').disabled).toBe(
-        false,
-      ),
+      expect(
+        screen.getByRole<HTMLButtonElement>('switch', {
+          name: /Include Litres/,
+        }).disabled,
+      ).toBe(false),
     )
+  })
+})
+
+describe('fuel invoicing Intacct entity', () => {
+  const posted = () =>
+    vi
+      .mocked(apiFetch)
+      .mock.calls.filter(([path]) =>
+        ['/api/sage/bill', '/api/sage/invoice'].includes(path),
+      )
+      .map(([, init]) => ({
+        header: (init?.headers as Record<string, string>)['X-Sage-Entity'],
+        locations: JSON.parse(String(init?.body)).lines.map(
+          (line: { dimensions: { location: { id: string } } }) =>
+            line.dimensions.location.id,
+        ) as Array<string>,
+      }))
+
+  it.each([
+    ['A210', null],
+    ['T010', 'T010'],
+  ])('posts the bill and invoice to %s', async (entity, choose) => {
+    vi.mocked(extractFieldsFromRects).mockResolvedValue(
+      fuelInvoice({ shipTo: 'Oliver Gen7 LP' }),
+    )
+    render(<Page />)
+    if (choose)
+      fireEvent.change(screen.getByLabelText('Post to'), {
+        target: { value: choose },
+      })
+    await upload()
+    fireEvent.click(screen.getByRole('button', { name: /^Submit to/ }))
+    await screen.findByText(new RegExp(`Submitted to .*${entity}`))
+    expect(posted()).toHaveLength(2)
+
+    for (const request of posted()) {
+      expect(request.header).toBe(entity)
+      expect(new Set(request.locations)).toEqual(new Set([entity]))
+    }
+  })
+})
+
+describe('fuel invoicing new process switch', () => {
+  const calls = () => vi.mocked(apiFetch).mock.calls
+  const attachmentName = () =>
+    JSON.parse(
+      String(
+        calls().find(([path]) => path === '/api/sage/attachment')?.[1]?.body,
+      ),
+    ).name as string
+
+  it.each([
+    [false, ['bill', 'invoice'], /^NSP Invoice - AP - /],
+    [true, ['invoice'], /^Gen7 LP Invoice - AR - /],
+  ])('with the switch at %s posts %j', async (on, objects, name) => {
+    vi.mocked(extractFieldsFromRects).mockResolvedValue(
+      fuelInvoice({ shipTo: 'Oliver Gen7 LP' }),
+    )
+    render(<Page />)
+    if (on) fireEvent.click(screen.getByRole('switch', { name: /New process/ }))
+    await upload()
+    fireEvent.click(screen.getByRole('button', { name: /^Submit to/ }))
+    await screen.findByText(/Submitted to/)
+
+    expect(calls().map(([path]) => path)).toEqual(
+      ['attachment', ...objects].map((object) => `/api/sage/${object}`),
+    )
+    expect(attachmentName()).toMatch(name)
   })
 })
