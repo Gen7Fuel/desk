@@ -19,6 +19,7 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('./permissions', () => ({
   can: () => true,
   getExternalToken: () => 'synthetic-hub-token',
+  getTokenPayload: () => ({ externalToken: 'synthetic-hub-token' }),
 }))
 vi.mock('./sage-site', () => ({
   getSageToken: () => Promise.resolve('synthetic-sage-token'),
@@ -56,12 +57,15 @@ const kardpoll = {
 function stubBackend(firstNations: boolean | null, orders: Array<unknown>) {
   vi.stubGlobal('fetch', (input: RequestInfo | URL) => {
     const url = String(input)
+    if (url.includes('/api/ar-customers')) return Promise.resolve(json([]))
     if (url.includes('/api/locations')) return Promise.resolve(json(provinces))
     if (url.includes('/api/purchase-orders'))
       return Promise.resolve(json(orders))
     return Promise.resolve(json([kardpoll]))
   })
   vi.mocked(apiFetch).mockImplementation((path) => {
+    if (path === '/api/sage/ar-links')
+      return Promise.resolve(json({ links: [] }))
     if (path.startsWith('/api/sage/customers'))
       return Promise.resolve(
         json({

@@ -4,14 +4,16 @@ import { useQuery } from '@tanstack/react-query'
 import { format } from 'date-fns'
 import { Loader2 } from 'lucide-react'
 import type { PurchaseType, SaleTax, TaxContext } from '@/lib/ar-tax'
+import type { ArLinks, WeekSale } from '@/components/custom/ArCustomerLinks'
 import { can, getExternalToken } from '@/lib/permissions'
 import { apiFetch } from '@/lib/api'
 import { getSageToken, resolveSiteEntity } from '@/lib/sage-site'
+import { kardpollCustomerName } from '@/lib/ar-customer-match'
 import {
-  kardpollCustomerName,
-  matchesKardpollCustomer,
-  matchesPurchaseOrderCustomer,
-} from '@/lib/ar-customer-match'
+  LinkedNames,
+  UnlinkedCustomers,
+  useArCustomerLinks,
+} from '@/components/custom/ArCustomerLinks'
 import {
   TAX_START_DATE,
   splitSaleTax,
@@ -829,12 +831,14 @@ function CustomerInvoicePanel({
   description,
   sageToken,
   customer,
+  arLinks,
 }: {
   range: { startDate: string; endDate: string }
   referenceNumber: string
   description: string
   sageToken: string
   customer: SageCustomer
+  arLinks: ArLinks
 }) {
   const {
     data: orders = [],
@@ -854,12 +858,12 @@ function CustomerInvoicePanel({
     queryFn: () => fetchKardpollReports(range.startDate, range.endDate),
   })
 
-  const isLoading = ordersLoading || kardpollLoading
-  const error = ordersError || kardpollError
+  const isLoading = ordersLoading || kardpollLoading || !arLinks.ready
+  const error = ordersError || kardpollError || arLinks.failed
 
   const matchedPoLines: Array<InvoiceLineSource> = orders
-    .filter((order) =>
-      matchesPurchaseOrderCustomer(order.customerName, customer.name),
+    .filter(
+      (order) => arLinks.resolve(order.customerName, 'PO') === customer.id,
     )
     .map((order) => ({
       key: order._id,
@@ -874,8 +878,9 @@ function CustomerInvoicePanel({
     (doc) =>
       doc.ar_rows
         .map((row, i) => ({ row, i }))
-        .filter(({ row }) =>
-          matchesKardpollCustomer(row.customer, customer.name),
+        .filter(
+          ({ row }) =>
+            arLinks.resolve(row.customer, 'Kardpoll') === customer.id,
         )
         .map(({ row, i }) => ({
           key: `${doc._id}-${i}`,
@@ -1002,10 +1007,14 @@ function CustomerInvoicePanel({
         Invoice Preview — {customer.name}
       </h2>
 
-      {isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
+      <LinkedNames arLinks={arLinks} customerId={customer.id} />
+
+      {isLoading && !error && (
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      )}
       {error && (
         <p className="text-sm text-destructive">
-          Failed to load purchase orders or Kardpoll reports.
+          Failed to load purchase orders, Kardpoll reports or customer links.
         </p>
       )}
 
@@ -1209,6 +1218,31 @@ function RouteComponent() {
   )
   const [site, setSite] = useState<string | undefined>(undefined)
 
+  const arLinks = useArCustomerLinks(sageToken)
+  // The whole week's sales, to show which names are on nobody's invoice.
+  const weekOrders = useQuery({
+    queryKey: ['ar-purchase-orders', range.startDate, range.endDate, 'all'],
+    queryFn: () => fetchArPurchaseOrders(range.startDate, range.endDate, 'all'),
+  })
+  const weekKardpoll = useQuery({
+    queryKey: ['kardpoll-reports', range.startDate, range.endDate],
+    queryFn: () => fetchKardpollReports(range.startDate, range.endDate),
+  })
+  const weekSales: Array<WeekSale> = [
+    ...(weekOrders.data ?? []).map((order) => ({
+      name: order.customerName,
+      source: 'PO' as const,
+      amount: order.amount,
+    })),
+    ...(weekKardpoll.data ?? []).flatMap((doc) =>
+      doc.ar_rows.map((row) => ({
+        name: row.customer,
+        source: 'Kardpoll' as const,
+        amount: row.amount,
+      })),
+    ),
+  ]
+
   // Fetch the Sage token once on mount — the customer search isn't
   // entity-scoped, so no site selection is needed to enable it.
   useEffect(() => {
@@ -1291,6 +1325,8 @@ function RouteComponent() {
         </TabsList>
 
         <TabsContent value="gen7lp" className="space-y-4 pt-4">
+          <UnlinkedCustomers arLinks={arLinks} sales={weekSales} />
+
           <div className="w-72 space-y-1.5">
             <Label>AR Customer</Label>
             <Popover open={open} onOpenChange={setOpen}>
@@ -1381,6 +1417,7 @@ function RouteComponent() {
               description={description}
               sageToken={sageToken}
               customer={selectedCustomer}
+              arLinks={arLinks}
             />
           )}
         </TabsContent>
